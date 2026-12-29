@@ -1,0 +1,688 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Microsoft.Win32;
+using System.Diagnostics;
+
+namespace LilithMusic
+{
+    sealed class Fly : Window
+    {
+        readonly Bar host;
+        readonly StackPanel lines = new StackPanel();
+        readonly ScrollViewer scroll = new ScrollViewer();
+        readonly List<Border> rows = new List<Border>();
+        readonly TextBlock TitleLabel, ArtistLabel, Message, Clock, Mode;
+        readonly Border Cover, Toggle, Online;
+        readonly Border Panel;
+        readonly StackPanel Options;
+        int active = -2;
+        double pauseScroll;
+        public bool Busy, Config;
+
+        public static TextBlock Text(string t, double size, Brush ink, bool bold)
+        {
+            return new TextBlock
+            {
+                Text = t,
+                Foreground = ink,
+                FontSize = size,
+                FontFamily = Design.Font,
+                FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+        }
+
+        public static Border Button(string title, string tip, Action action, bool accent = false)
+        {
+            var label = Text(title, 12.4, Design.White, true);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            var idle = accent ? Design.Hot : Design.Ink("#13FFFFFF");
+            var over = accent ? Design.Ink("#FF8595") : Design.Ink("#28FFFFFF");
+            var b = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Cursor = Cursors.Hand,
+                Background = idle,
+                Child = label,
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(2, 0, 2, 0),
+                MinHeight = 29,
+                ToolTip = tip
+            };
+            b.MouseEnter += delegate
+            {
+                b.Background = over;
+            };
+            b.MouseLeave += delegate
+            {
+                b.Background = idle;
+            };
+            b.MouseLeftButtonUp += delegate (object o, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                action();
+            };
+            return b;
+        }
+
+        static void Side(DockPanel pane, UIElement child, System.Windows.Controls.Dock side)
+        {
+            DockPanel.SetDock(child, side);
+            pane.Children.Add(child);
+        }
+
+        public Fly(Bar owner, bool menu)
+        {
+            host = owner;
+            if (host.IsVisible)
+                Owner = host;
+            Title = "Lilith Music Bar · 歌词";
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = true;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Width = 456;
+            Height = 478;
+            ShowActivated = true;
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
+            var main = new DockPanel
+            {
+                LastChildFill = true
+            };
+            Content = new Border
+            {
+                Padding = new Thickness(16, 14, 16, 13),
+                CornerRadius = new CornerRadius(19),
+                BorderBrush = Design.Ink("#43A6B4DA"),
+                BorderThickness = new Thickness(1),
+                Background = Design.Ink("#FC161823"),
+                Child = main
+            };
+            var header = new DockPanel
+            {
+                Margin = new Thickness(0, 0, 0, 11)
+            };
+            Cover = new Border
+            {
+                Background = Design.Hot,
+                CornerRadius = new CornerRadius(11),
+                Width = 51,
+                Height = 51,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            Side(header, Cover, System.Windows.Controls.Dock.Left);
+            var x = Button("×", "收起", Close);
+            x.VerticalAlignment = VerticalAlignment.Center;
+            var more = Button("···", "音乐条背景与歌词设置", delegate
+            {
+                Settings(!Config);
+            });
+            more.VerticalAlignment = VerticalAlignment.Center;
+            Side(header, x, System.Windows.Controls.Dock.Right);
+            Side(header, more, System.Windows.Controls.Dock.Right);
+            var group = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            TitleLabel = Text("", 16, Design.White, true);
+            ArtistLabel = Text("", 12, Design.Soft, false);
+            ArtistLabel.Margin = new Thickness(0, 3, 0, 0);
+            group.Children.Add(TitleLabel);
+            group.Children.Add(ArtistLabel);
+            header.Children.Add(group);
+            Side(main, header, System.Windows.Controls.Dock.Top);
+            var foot = new StackPanel
+            {
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            var info = new DockPanel
+            {
+                Margin = new Thickness(3, 0, 3, 9)
+            };
+            Clock = Text("", 11.5, Design.Soft, false);
+            Side(info, Clock, System.Windows.Controls.Dock.Right);
+            Message = Text("", 11.4, Design.Soft, false);
+            info.Children.Add(Message);
+            foot.Children.Add(info);
+            var strip = new DockPanel();
+            var adjust = new StackPanel
+            {
+                Orientation = Orientation.Horizontal
+            };
+            adjust.Children.Add(Button("−0.5s", "歌词回退半秒", delegate
+            {
+                host.Adjust(-1);
+            }));
+            adjust.Children.Add(Button("+0.5s", "歌词前进半秒", delegate
+            {
+                host.Adjust(1);
+            }));
+            adjust.Children.Add(Button("起点", "将歌词计时归零", delegate
+            {
+                host.Align(0);
+            }));
+            Side(strip, adjust, System.Windows.Controls.Dock.Right);
+            var keys = new StackPanel
+            {
+                Orientation = Orientation.Horizontal
+            };
+            keys.Children.Add(Button("上一首", "网易云音乐上一首", delegate
+            {
+                host.Execute(-1);
+            }));
+            Toggle = Button("播放", "播放或暂停", delegate
+            {
+                host.Execute(0);
+            }, true);
+            keys.Children.Add(Toggle);
+            keys.Children.Add(Button("下一首", "网易云音乐下一首", delegate
+            {
+                host.Execute(1);
+            }));
+            strip.Children.Add(keys);
+            foot.Children.Add(strip);
+            Side(main, foot, System.Windows.Controls.Dock.Bottom);
+            scroll.Content = lines;
+            scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroll.PreviewMouseWheel += delegate (object o, MouseWheelEventArgs e)
+            {
+                pauseScroll = Player.Now + 4;
+                scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * .68);
+                e.Handled = true;
+            };
+            Panel = new Border
+            {
+                CornerRadius = new CornerRadius(13),
+                Background = Design.Ink("#B110121C"),
+                Padding = new Thickness(8, 5, 8, 5),
+                Child = scroll
+            };
+            var center = new Grid();
+            center.Children.Add(Panel);
+            Options = new StackPanel
+            {
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            AddAnchors();
+            Mode = Text("音乐条背景", 13.2, Design.White, true);
+            AddSkins();
+            Online = Button("", "找不到本地 LRC 时向网易云查询歌名、歌手和歌曲编号", ToggleMatching);
+            AddOption(Online);
+            var sources = new System.Windows.Controls.Primitives.UniformGrid
+            {
+                Columns = 3
+            };
+            sources.Children.Add(Button("导入 LRC", "给当前歌曲指定本地歌词", Import));
+            sources.Children.Add(Button("歌词文件夹", "打开本地 LRC 文件夹", delegate
+            {
+                Process.Start(new ProcessStartInfo { FileName = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), Arguments = "\"" + Words.Folder + "\"", UseShellExecute = false });
+            }));
+            sources.Children.Add(Button("重新匹配", "重新加载当前歌曲的歌词", delegate
+            {
+                host.Reload(true);
+                Settings(false);
+            }));
+            AddOption(sources);
+            var hint = Text("拖动封面或文字可移动。任务栏空位不足时，音乐条会移到旁边。", 12, Design.Soft, false);
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.Margin = new Thickness(4, 5, 3, 5);
+            Options.Children.Add(hint);
+            var last = new System.Windows.Controls.Primitives.UniformGrid
+            {
+                Columns = 3
+            };
+            last.Children.Add(Button("重置位置", "恢复当前模式的初始位置", delegate
+            {
+                host.Center();
+                Close();
+            }));
+            last.Children.Add(Button("返回歌词", "显示歌词", delegate
+            {
+                Settings(false);
+            }));
+            last.Children.Add(Button("退出音乐条", "仅退出本次运行，不关闭网易云", delegate
+            {
+                host.Quit();
+            }));
+            AddOption(last);
+            center.Children.Add(Options);
+            main.Children.Add(center);
+            Deactivated += delegate
+            {
+                if (!Busy && IsVisible)
+                    Close();
+            };
+            KeyDown += delegate (object o, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape)
+                    Close();
+                else if (e.Key == Key.Space)
+                    host.Execute(0);
+            };
+            Settings(menu);
+            Refresh();
+        }
+
+        readonly List<Border> cards = new List<Border>();
+        readonly List<TextBlock> marks = new List<TextBlock>();
+        readonly TextBlock description = Text("", 11.3, Design.Soft, false);
+        readonly TextBlock followLabel = Text("", 11, Design.Soft, false);
+        readonly System.Windows.Threading.DispatcherTimer dwell = new System.Windows.Threading.DispatcherTimer();
+        int hovered = -1;
+        static readonly Brush cardEdge = Design.Ink("#20FFFFFF"), cardBg = Design.Ink("#0CFFFFFF"), cardOver = Design.Ink("#24FFFFFF"), cardOn = Design.Ink("#24FF6881");
+
+        Border Swatch(int i)
+        {
+            string[] start =
+            {
+                "#76445E",
+                "#738FE3",
+                "#5A6883",
+                "#C6EDFF",
+                "#40516D",
+                "#7973A4"
+            };
+            string[] end =
+            {
+                "#10111C",
+                "#64D9BE",
+                "#242D45",
+                "#566897",
+                "#1F2132",
+                "#33354A"
+            };
+            var g = new LinearGradientBrush(Design.ColorOf(start[i]), Design.ColorOf(end[i]), 37);
+            var square = new Border
+            {
+                Width = 22,
+                Height = 22,
+                Background = g,
+                CornerRadius = new CornerRadius(6),
+                BorderBrush = Design.Edge,
+                BorderThickness = new Thickness(.7)
+            };
+            if (i == 1 || i == 2)
+            {
+                var grid = new Grid();
+                if (i == 2)
+                {
+                    var tile = new DrawingGroup();
+                    tile.Children.Add(new GeometryDrawing(Design.Ink("#434B5F"), null, new RectangleGeometry(new Rect(0, 0, 10, 10))));
+                    tile.Children.Add(new GeometryDrawing(Design.Ink("#99A2BB"), null, Geometry.Parse("M0,0 H5 V5 H0 Z M5,5 H10 V10 H5 Z")));
+                    square.Background = new DrawingBrush(tile)
+                    {
+                        TileMode = TileMode.Tile,
+                        Viewport = new Rect(0, 0, 10, 10),
+                        ViewportUnits = BrushMappingMode.Absolute
+                    };
+                }
+                else
+                {
+                    grid.Children.Add(new Border { Height = 4, Width = 15, CornerRadius = new CornerRadius(2), Background = Design.White });
+                }
+
+                square.Child = grid;
+            }
+
+            return square;
+        }
+
+        void AddAnchors()
+        {
+            var choices = new System.Windows.Controls.Primitives.UniformGrid
+            {
+                Columns = 3, Margin = new Thickness(1, 0, 1, 12)
+            };
+            string[] names = { "悬浮岛", "Windows 任务栏", "PowerToys 顶栏" };
+            string[] tips = { "自由拖动，不吸附屏幕边缘", "优先使用任务栏空位", "跟随顶部快捷栏，找不到时临时悬浮" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                var anchor = (Anchor)i;
+                choices.Children.Add(Button(names[i], tips[i], delegate { host.Choose(anchor); },
+                    host.Position.Choice == anchor));
+            }
+            Options.Children.Add(choices);
+        }
+
+        void AddSkins()
+        {
+            var section = new DockPanel
+            {
+                Margin = new Thickness(3, 0, 3, 5)
+            };
+            Side(section, followLabel, System.Windows.Controls.Dock.Right);
+            section.Children.Add(Mode);
+            Options.Children.Add(section);
+            var pick = new System.Windows.Controls.Primitives.UniformGrid
+            {
+                Columns = 3,
+                Rows = 2
+            };
+            for (int i = 0; i < Skins.Names.Length; i++)
+            {
+                int index = i;
+                var row = new DockPanel();
+                var sw = Swatch(i);
+                sw.Margin = new Thickness(0, 0, 7, 0);
+                Side(row, sw, System.Windows.Controls.Dock.Left);
+                var tick = Text("✓", 12.5, Design.Hot, true);
+                tick.FontFamily = new FontFamily("Segoe UI Symbol");
+                Side(row, tick, System.Windows.Controls.Dock.Right);
+                marks.Add(tick);
+                string name = i == 1 && host.Position.Active != Anchor.PowerToys ? "单色透明" : Skins.Names[i];
+                row.Children.Add(Text(name, 12, Design.White, true));
+                var b = new Border
+                {
+                    Child = row,
+                    Margin = new Thickness(2.5, 2.5, 2.5, 2.5),
+                    CornerRadius = new CornerRadius(9),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(8, 4, 7, 4),
+                    Cursor = Cursors.Hand,
+                    Height = 37
+                };
+                b.MouseEnter += delegate
+                {
+                    hovered = index;
+                    dwell.Stop();
+                    dwell.Start();
+                    UpdateSkins();
+                };
+                b.MouseLeave += delegate
+                {
+                    if (hovered == index)
+                        ResetPreview();
+                };
+                b.MouseLeftButtonUp += delegate (object o, MouseButtonEventArgs e)
+                {
+                    e.Handled = true;
+                    dwell.Stop();
+                    host.SelectSkin((Skin)index, true);
+                    UpdateSkins();
+                };
+                cards.Add(b);
+                pick.Children.Add(b);
+            }
+
+            Options.Children.Add(pick);
+            description.Margin = new Thickness(4, 2, 3, 7);
+            Options.Children.Add(description);
+            dwell.Interval = TimeSpan.FromMilliseconds(180);
+            dwell.Tick += delegate
+            {
+                dwell.Stop();
+                if (Config && IsVisible && hovered >= 0)
+                    host.SelectSkin((Skin)hovered, false);
+            };
+            Closed += delegate
+            {
+                ResetPreview();
+            };
+            UpdateSkins();
+        }
+
+        void ResetPreview()
+        {
+            dwell.Stop();
+            hovered = -1;
+            if (host.Active != host.Selected)
+                host.SelectSkin(host.Selected, false);
+            UpdateSkins();
+        }
+
+        public void UpdateSkins()
+        {
+            int current = (int)host.Selected;
+            for (int i = 0; i < cards.Count; i++)
+            {
+                var on = i == current;
+                var over = i == hovered;
+                cards[i].BorderBrush = on ? Design.Hot : over ? Design.Soft : cardEdge;
+                cards[i].Background = on ? cardOn : over ? cardOver : cardBg;
+                marks[i].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            followLabel.Text = host.Position.Active == Anchor.PowerToys
+                ? "Dock · " + host.Appearance.Name : host.Position.Status;
+            int shown = hovered >= 0 ? hovered : current;
+            description.Text = hovered < 0 ? "悬停预览，点击保存。只改变音乐条的背景。" : Skins.Notes[shown];
+            if (hovered == 1 && host.Position.Active != Anchor.PowerToys)
+                description.Text = "隐藏底色，使用单色播放控件。";
+            if (Skins.Native(host.Active) != 0 && !host.HasGlass && shown == (int)host.Active)
+                description.Text = "系统材质暂不可用，当前使用深色替代底纹。";
+        }
+
+        void AddOption(FrameworkElement item)
+        {
+            item.Margin = new Thickness(1, 3, 1, 4);
+            Options.Children.Add(item);
+        }
+
+        void ToggleMatching()
+        {
+            if (!host.Online)
+            {
+                Busy = true;
+                try
+                {
+                    var answer = MessageBox.Show(this, "没有本地歌词时，向 music.163.com 发送歌名和歌手，再用匹配到的歌曲编号查询歌词。你可以随时在这里关闭。是否开启？", "Lilith Music Bar · 在线匹配", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+                    if (answer != MessageBoxResult.Yes)
+                        return;
+                }
+                finally
+                {
+                    Busy = false;
+                }
+            }
+
+            host.SetOnline(!host.Online);
+            UpdateOnline();
+        }
+
+        void UpdateOnline()
+        {
+            ((TextBlock)Online.Child).Text = host.Online ? "歌词来源    本地优先  ·  网易云在线匹配已开启" : "歌词来源    仅本地 LRC  ·  点击开启网易云匹配";
+        }
+
+        void Settings(bool menu)
+        {
+            if (!menu)
+                ResetPreview();
+            Config = menu;
+            UpdateOnline();
+            Options.Visibility = menu ? Visibility.Visible : Visibility.Collapsed;
+            Panel.Visibility = menu ? Visibility.Collapsed : Visibility.Visible;
+            if (!menu)
+            {
+                active = -2;
+                pauseScroll = 0;
+                Tick();
+            }
+        }
+
+        void Import()
+        {
+            if (!host.Track.Active)
+            {
+                host.Hint("请先在网易云中选择歌曲");
+                return;
+            }
+
+            string key = host.Track.Key;
+            Busy = true;
+            try
+            {
+                var picker = new OpenFileDialog
+                {
+                    Title = "选择本地时间轴歌词",
+                    Filter = "LRC 歌词文件|*.lrc",
+                    CheckFileExists = true,
+                    Multiselect = false
+                };
+                if (picker.ShowDialog(this) != true)
+                    return;
+                if (key != host.Track.Key)
+                    throw new IOException();
+                var f = Words.ReadFile(picker.FileName);
+                if (f.Cues.Count == 0)
+                    throw new InvalidDataException();
+                var path = Words.LocalName(host.Track);
+                if (!string.Equals(picker.FileName, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (File.Exists(path))
+                    {
+                        if (MessageBox.Show(this, "替换这首歌已导入的本地歌词吗？原文件会保留备份。", "本地歌词", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+                            return;
+                        string draft = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        File.Copy(picker.FileName, draft, false);
+                        File.Replace(draft, path, path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".bak");
+                    }
+                    else
+                        File.Copy(picker.FileName, path, false);
+                }
+
+                host.Reload(true);
+                Settings(false);
+            }
+            catch
+            {
+                host.Hint("导入失败，请确认文件带有时间戳");
+            }
+            finally
+            {
+                Busy = false;
+                Activate();
+            }
+        }
+
+        public void Refresh()
+        {
+            var s = host.Track;
+            TitleLabel.Text = s.Active ? s.Title : "网易云音乐";
+            ArtistLabel.Text = s.Active ? s.Artist : "未连接播放器";
+            Cover.Background = s.Cover != null ? (Brush)new ImageBrush(s.Cover)
+            {
+                Stretch = Stretch.UniformToFill
+            }
+
+            : Brand.Fallback;
+            lines.Children.Clear();
+            rows.Clear();
+            active = -2;
+            pauseScroll = 0;
+            if (host.Sheet.Cues.Count == 0)
+            {
+                var text = Text(host.Sheet.Source, 14, Design.White, true);
+                text.HorizontalAlignment = HorizontalAlignment.Center;
+                text.Margin = new Thickness(0, 70, 0, 12);
+                lines.Children.Add(text);
+                var act = Button(s.Active ? "歌词来源与导入" : "打开网易云音乐", "", delegate
+                {
+                    if (host.Track.Active)
+                        Settings(true);
+                    else
+                        host.Execute(0);
+                });
+                act.HorizontalAlignment = HorizontalAlignment.Center;
+                lines.Children.Add(act);
+            }
+
+            foreach (Cue entry in host.Sheet.Cues)
+            {
+                var line = entry;
+                var panel = new DockPanel();
+                var time = Text(Design.Time(line.Time), 10.5, Design.Soft, false);
+                time.Width = 44;
+                Side(panel, time, System.Windows.Controls.Dock.Left);
+                var label = Text(line.Text, 13.7, Design.Soft, false);
+                label.TextWrapping = TextWrapping.Wrap;
+                panel.Children.Add(label);
+                var block = new Border
+                {
+                    Child = panel,
+                    MinHeight = 36,
+                    Padding = new Thickness(9, 7, 7, 7),
+                    Cursor = Cursors.Hand,
+                    CornerRadius = new CornerRadius(8),
+                    Background = Brushes.Transparent,
+                    Tag = label
+                };
+                block.MouseEnter += delegate
+                {
+                    if (block != At(active))
+                        block.Background = Design.Shade;
+                };
+                block.MouseLeave += delegate
+                {
+                    if (block != At(active))
+                        block.Background = Brushes.Transparent;
+                };
+                block.MouseLeftButtonUp += delegate
+                {
+                    pauseScroll = 0;
+                    host.Align(line.Time);
+                };
+                ToolTipService.SetInitialShowDelay(block, 1000);
+                block.ToolTip = "将歌词计时对齐到这一句，不改变播放进度";
+                rows.Add(block);
+                lines.Children.Add(block);
+            }
+
+            Tick();
+        }
+
+        Border At(int i)
+        {
+            return i >= 0 && i < rows.Count ? rows[i] : null;
+        }
+
+        void StyleRow(Border row, bool selected)
+        {
+            if (row == null)
+                return;
+            row.Background = selected ? Design.Ink("#32FF627C") : Brushes.Transparent;
+            var label = (TextBlock)row.Tag;
+            label.Foreground = selected ? Design.Ink("#FFAFBB") : Design.Soft;
+            label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        public void Tick()
+        {
+            string caption = !host.Track.Active ? "打开" : host.Track.Playing ? "暂停" : "播放";
+            if (((TextBlock)Toggle.Child).Text != caption)
+                ((TextBlock)Toggle.Child).Text = caption;
+            Clock.Text = Design.Time(host.Clock.Seconds) + (host.Length > 0 ? "  /  " + Design.Time(host.Length) : "");
+            Message.Text = host.HasNotice ? host.Notice : host.Sheet.Source + (host.Sheet.Cues.Count > 0 ? (host.Track.HasTime ? "  ·  播放器同步" : "  ·  点选当前句校准计时") : "");
+            if (Config)
+                return;
+            int n = host.Sheet.Index(host.Clock.Seconds);
+            if (active == n && (pauseScroll == 0 || Player.Now < pauseScroll))
+                return;
+            StyleRow(At(active), false);
+            active = n;
+            StyleRow(At(n), true);
+            if (Player.Now >= pauseScroll)
+            {
+                pauseScroll = 0;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    var block = At(active);
+                    if (block == null || !IsVisible || Config)
+                        return;
+                    var p = block.TranslatePoint(new Point(), lines);
+                    scroll.ScrollToVerticalOffset(Math.Max(0, p.Y - (scroll.ViewportHeight - block.ActualHeight) * .46));
+                }));
+            }
+        }
+    }
+}

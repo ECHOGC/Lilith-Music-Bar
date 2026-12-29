@@ -1,0 +1,244 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
+using Windows.Foundation;
+using Windows.Media.Control;
+using Windows.Storage.Streams;
+using Session = Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
+using Manager = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager;
+using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus;
+
+namespace LilithMusic
+{
+    sealed class Snapshot
+    {
+        public string Title = "", Artist = "", Album = "";
+        public bool Playing, HasTime, Prev, Next, Toggle;
+        public double Position, Duration, Measured;
+        public BitmapSource Cover;
+        public string Key
+        {
+            get
+            {
+                return Title + "\n" + Artist + "\n" + Album;
+            }
+        }
+
+        public bool Active
+        {
+            get
+            {
+                return !String.IsNullOrWhiteSpace(Title);
+            }
+        }
+    }
+
+    sealed class Player
+    {
+        Manager manager;
+        string artKey = "";
+        BitmapSource art;
+        static readonly Stopwatch watch = Stopwatch.StartNew();
+        public static double Now
+        {
+            get
+            {
+                return watch.Elapsed.TotalSeconds;
+            }
+        }
+
+        static async Task<T> Finish<T>(IAsyncOperation<T> operation)
+        {
+            var info = (IAsyncInfo)operation;
+            var until = Now + 4;
+            try
+            {
+                while (info.Status == AsyncStatus.Started)
+                {
+                    if (Now > until)
+                    {
+                        info.Cancel();
+                        throw new TimeoutException();
+                    }
+
+                    await Task.Delay(16).ConfigureAwait(false);
+                }
+
+                return operation.GetResults();
+            }
+            finally
+            {
+                try
+                {
+                    info.Close();
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        static bool IsCloud(string id)
+        {
+            return string.Equals(id, "cloudmusic.exe", StringComparison.OrdinalIgnoreCase) || (!String.IsNullOrEmpty(id) && id.IndexOf("netease", StringComparison.OrdinalIgnoreCase) >= 0 && id.IndexOf("cloudmusic", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        async Task<Session> Find()
+        {
+            if (manager == null)
+                manager = await Finish(Manager.RequestAsync()).ConfigureAwait(false);
+            var candidates = manager.GetSessions().Where(s => IsCloud(s.SourceAppUserModelId)).ToList();
+            return candidates.FirstOrDefault(s => s.GetPlaybackInfo().PlaybackStatus == Status.Playing) ?? candidates.FirstOrDefault();
+        }
+
+        static async Task<BitmapSource> Cover(IRandomAccessStreamReference image)
+        {
+            if (image == null)
+                return null;
+            using (var s = await Finish(image.OpenReadAsync()).ConfigureAwait(false))
+            {
+                if (s.Size == 0 || s.Size > 8 * 1024 * 1024)
+                    return null;
+                using (var reader = new DataReader(s))
+                {
+                    uint n = await Finish<uint>((IAsyncOperation<uint>)reader.LoadAsync((uint)s.Size)).ConfigureAwait(false);
+                    var bytes = new byte[n];
+                    reader.ReadBytes(bytes);
+                    using (var ms = new MemoryStream(bytes, false))
+                    {
+                        var cover = new BitmapImage();
+                        cover.BeginInit();
+                        cover.StreamSource = ms;
+                        cover.CacheOption = BitmapCacheOption.OnLoad;
+                        cover.DecodePixelWidth = 192;
+                        cover.EndInit();
+                        cover.Freeze();
+                        return cover;
+                    }
+                }
+            }
+        }
+
+        public async Task<Snapshot> Read()
+        {
+            try
+            {
+                var s = await Find().ConfigureAwait(false);
+                if (s == null)
+                {
+                    art = null;
+                    artKey = "";
+                    return new Snapshot();
+                }
+
+                var p = await Finish(s.TryGetMediaPropertiesAsync()).ConfigureAwait(false);
+                var state = s.GetPlaybackInfo();
+                var c = state.Controls;
+                var view = new Snapshot
+                {
+                    Title = (p.Title ?? "").Trim(),
+                    Artist = (p.Artist ?? "").Trim(),
+                    Album = (p.AlbumTitle ?? "").Trim(),
+                    Playing = state.PlaybackStatus == Status.Playing,
+                    Prev = c.IsPreviousEnabled,
+                    Next = c.IsNextEnabled,
+                    Toggle = c.IsPlayPauseToggleEnabled || (state.PlaybackStatus == Status.Playing ? c.IsPauseEnabled : c.IsPlayEnabled),
+                    Measured = Now
+                };
+                try
+                {
+                    var t = s.GetTimelineProperties();
+                    view.Duration = t.EndTime.TotalSeconds;
+                    view.Position = Math.Max(0, t.Position.TotalSeconds);
+                    view.HasTime = view.Duration > 0 && t.LastUpdatedTime.Year >= 2000 && view.Position <= view.Duration + 2;
+                    if (view.HasTime && view.Playing)
+                    {
+                        double elapsed = (DateTimeOffset.UtcNow - t.LastUpdatedTime).TotalSeconds;
+                        if (elapsed > 0 && elapsed < view.Duration)
+                            view.Position = Math.Min(view.Duration, view.Position + elapsed);
+                    }
+                }
+                catch
+                {
+                }
+
+                if (artKey != view.Key || (art == null && p.Thumbnail != null))
+                {
+                    artKey = view.Key;
+                    art = null;
+                    try
+                    {
+                        art = await Cover(p.Thumbnail).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                view.Cover = art;
+                return view;
+            }
+            catch
+            {
+                manager = null;
+                throw;
+            }
+        }
+
+        public async Task<bool> Control(int action)
+        {
+            var s = await Find().ConfigureAwait(false);
+            if (s == null)
+                return false;
+            var info = s.GetPlaybackInfo();
+            var c = info.Controls;
+            if (action < 0)
+                return c.IsPreviousEnabled && await Finish(s.TrySkipPreviousAsync()).ConfigureAwait(false);
+            if (action > 0)
+                return c.IsNextEnabled && await Finish(s.TrySkipNextAsync()).ConfigureAwait(false);
+            if (c.IsPlayPauseToggleEnabled)
+                return await Finish(s.TryTogglePlayPauseAsync()).ConfigureAwait(false);
+            if (info.PlaybackStatus == Status.Playing)
+                return c.IsPauseEnabled && await Finish(s.TryPauseAsync()).ConfigureAwait(false);
+            return c.IsPlayEnabled && await Finish(s.TryPlayAsync()).ConfigureAwait(false);
+        }
+    }
+
+    sealed class PositionClock
+    {
+        public double Base, Epoch, Offset;
+        public bool Running;
+        public double Seconds
+        {
+            get
+            {
+                return Math.Max(0, Base + (Running ? Player.Now - Epoch : 0) + Offset);
+            }
+        }
+
+        public void Update(Snapshot s, bool changed)
+        {
+            double stamp = Player.Now;
+            double value = Base + (Running ? stamp - Epoch : 0);
+            if (changed)
+            {
+                value = 0;
+                Offset = 0;
+            }
+
+            if (s.HasTime)
+                value = s.Position + (s.Playing ? Math.Max(0, stamp - s.Measured) : 0);
+            Base = value;
+            Epoch = stamp;
+            Running = s.Playing;
+        }
+
+        public void Align(double seconds)
+        {
+            Offset = seconds - Base - (Running ? Player.Now - Epoch : 0);
+        }
+    }
+}
