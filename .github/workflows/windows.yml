@@ -1,0 +1,42 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Compile release and checks
+        shell: pwsh
+        run: |
+          ./Build.ps1
+          ./Build.ps1 -TestBuild
+          $exe = Get-Item ./bin/Release/LilithMusicBar.exe
+          if ($exe.VersionInfo.ProductName -ne 'Lilith Music Bar') { throw 'Unexpected product' }
+          Get-FileHash $exe.FullName -Algorithm SHA256
+      - name: Check repository hygiene
+        shell: pwsh
+        run: |
+          $bad = git ls-files | Where-Object { $_ -match '(?i)(^|/)(Lyrics/|bin/|obj/|\.env|preferences\.ini|last-error\.txt)|\.(exe|pdb|lrc|key|pem|pfx|bak|log|dmp|lnk)$' }
+          if ($bad) { throw 'Private or generated files in the repository' }
+          foreach ($path in @('preferences.ini','Lyrics/example.lrc','.env','private.key','bin/Release/LilithMusicBar.exe')) {
+            git check-ignore -q -- $path
+            if ($LASTEXITCODE -ne 0) { throw "Missing ignore rule for $path" }
+          }
