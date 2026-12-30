@@ -50,7 +50,8 @@ namespace LilithMusic
         public Skin Selected = Skin.Classic;
         public Skin Active = Skin.Classic;
         public bool HasGlass;
-        bool effects;
+        public bool EffectsEnabled { get; private set; }
+        public bool FollowLight { get { return Position.Active == Anchor.PowerToys && Appearance.Light; } }
         double nextAppearance;
         readonly bool testing;
 
@@ -74,14 +75,13 @@ namespace LilithMusic
                 if (!testing)
                 {
                     if (Position.Active == Anchor.PowerToys) Appearance.Check();
-                    effects = Skins.EffectsEnabled();
+                    EffectsEnabled = Skins.EffectsEnabled();
                 }
             }
 
-            HasGlass = !testing && IsVisible && glass.Sync(new WindowInteropHelper(this).Handle, x, y, w, h, Active, effects);
-            Strip.Material(Active, HasGlass, Position.Active == Anchor.PowerToys && Appearance.Light);
-            if (fly != null && fly.Config)
-                fly.UpdateSkins();
+            HasGlass = !testing && IsVisible && glass.Sync(new WindowInteropHelper(this).Handle, x, y, w, h, Active, EffectsEnabled);
+            Strip.Material(Active, HasGlass, FollowLight);
+            if (fly != null) fly.ApplyTheme();
         }
 
         int errors, request, intro;
@@ -164,7 +164,10 @@ namespace LilithMusic
                     glass.Hide();
             };
             if (test)
+            {
+                EffectsEnabled = Skins.EffectsEnabled();
                 return;
+            }
             new WindowInteropHelper(this).EnsureHandle();
             timer.Tick += delegate
             {
@@ -239,6 +242,7 @@ namespace LilithMusic
         {
             var panel = PanelBounds();
             Dock.Position(fly, panel.L, panel.T, panel.W, panel.H);
+            fly.ApplyTheme();
         }
 
         public void Popup(bool settings)
@@ -468,7 +472,9 @@ namespace LilithMusic
             double now = Player.Now;
             if (now >= nextDock)
             {
+                Anchor previous = Position.Active;
                 DockState state = Position.Locate(now);
+                if (previous != Position.Active) nextAppearance = 0;
                 bool show = gate.Update(state, now);
                 if (show && state == DockState.Ready)
                 {

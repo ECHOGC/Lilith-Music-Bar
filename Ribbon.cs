@@ -24,7 +24,7 @@ namespace LilithMusic
             return b;
         }
 
-        public static readonly Brush White = Ink("#F4F6FC"), Soft = Ink("#B2BBCE"), Hot = Ink("#FF657C"), Edge = Ink("#32FFFFFF"), Shade = Ink("#18FFFFFF");
+        public static readonly Brush White = Ink("#F4F6FC"), Hot = Ink("#FF657C"), Edge = Ink("#32FFFFFF");
         public static readonly LinearGradientBrush Base = Backdrop();
 
         static LinearGradientBrush Backdrop()
@@ -61,29 +61,27 @@ namespace LilithMusic
         Point startScreen;
         bool canDrag, dragged;
         Skin skin = Skin.Classic;
-        bool nativeLayer, lightText;
-        static readonly Brush HitFill = Design.Ink("#01000000"), InkDark = Design.Ink("#111522"), InkMid = Design.Ink("#262837");
-        static readonly Brush InkLight = Design.Ink("#FFFFFF"), Milk = Design.Ink("#EEF2FE"), HotDark = Design.Ink("#BF2046");
+        bool nativeLayer;
+        MusicTheme theme = MusicTheme.For(Skin.Classic, false);
+        static readonly Brush HitFill = Design.Ink("#01000000");
         static readonly Brush FrostTint = Design.Ink("#1C16203A"), MicaTint = Design.Ink("#0E15233F"), AltTint = Design.Ink("#17272537");
-        static readonly Brush FrostFallback = new LinearGradientBrush(Design.ColorOf("#E4455067"), Design.ColorOf("#DA212B41"), 15);
-        static readonly Brush MicaFallback = new LinearGradientBrush(Design.ColorOf("#FD262833"), Design.ColorOf("#FD272931"), 5);
-        static readonly Brush AltFallback = new LinearGradientBrush(Design.ColorOf("#FD353947"), Design.ColorOf("#FD33343F"), 5);
 
         public void Material(Skin choice, bool native, bool light)
         {
-            bool darkInk = choice == Skin.Follow && light;
-            if (choice == skin && native == nativeLayer && lightText == darkInk)
+            var next = MusicTheme.For(choice, light);
+            if (next == theme && native == nativeLayer)
                 return;
             skin = choice;
             nativeLayer = native;
-            lightText = darkInk;
+            theme = next;
+            outline = Pen(theme.Edge, .78);
             Effect = Skins.Bare(choice) ? new System.Windows.Media.Effects.DropShadowEffect
             {
-                Color = darkInk ? Colors.White : Colors.Black,
+                Color = theme.Light ? Colors.White : Colors.Black,
                 BlurRadius = 3.0,
                 ShadowDepth = .95,
                 Direction = 270,
-                Opacity = darkInk ? .82 : .94,
+                Opacity = theme.Light ? .82 : .94,
                 RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
             }
 
@@ -99,11 +97,9 @@ namespace LilithMusic
             }
         }
 
-        static readonly Brush Light = Design.White, Dim = Design.Soft, Coral = Design.Hot;
-        static readonly Brush SoftRose = Design.Ink("#FFABB5"), Half = Design.Ink("#50FFFFFF"), Faint = Design.Ink("#20FFFFFF");
         static readonly Typeface Semi = new Typeface(Design.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         static readonly Typeface Plain = new Typeface(Design.Font, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        static readonly Pen Outline = Pen(Design.Edge, .78);
+        Pen outline = Pen(Design.Edge, .78);
 
         static Pen Pen(Brush b, double w)
         {
@@ -272,35 +268,33 @@ namespace LilithMusic
             double W = ActualWidth / scale;
             dc.PushTransform(new ScaleTransform(scale, scale));
             bool flat = Skins.Bare(skin), follow = skin == Skin.Follow;
-            Brush mainInk = flat ? (lightText ? InkDark : InkLight) : Light;
-            Brush metaInk = flat ? (lightText ? InkMid : Milk) : Dim;
-            Brush detail = follow ? (lightText ? HotDark : InkLight) : SoftRose;
-            Brush beat = follow ? mainInk : Coral;
+            Brush mainInk = theme.Text, metaInk = theme.Muted;
+            Brush detail = theme.Highlight, beat = theme.Accent;
             var box = new Rect(.5, .65, W - 1, 34.7);
             if (skin == Skin.Classic)
-                dc.DrawRoundedRectangle(Design.Base, Outline, box, 16, 16);
+                dc.DrawRoundedRectangle(Design.Base, outline, box, 16, 16);
             else if (flat)
                 dc.DrawRectangle(HitFill, null, new Rect(0, 0, W, 36));
             else
             {
-                Brush material = skin == Skin.Acrylic ? (nativeLayer ? FrostTint : FrostFallback) : skin == Skin.Mica ? (nativeLayer ? MicaTint : MicaFallback) : (nativeLayer ? AltTint : AltFallback);
-                dc.DrawRoundedRectangle(material, Outline, box, 7.5, 7.5);
+                Brush tint = skin == Skin.Acrylic ? FrostTint : skin == Skin.Mica ? MicaTint : AltTint;
+                dc.DrawRoundedRectangle(nativeLayer ? tint : theme.Surface, outline, box, 7.5, 7.5);
             }
 
             var square = new Rect(6.5, 4.7, 26.6, 26.6);
             dc.PushClip(new RectangleGeometry(square, 8.5, 8.5));
-            dc.DrawRectangle(Coral, null, square);
+            dc.DrawRectangle(theme.Accent, null, square);
             if (Track.Cover != null)
                 dc.DrawImage(Track.Cover, square);
             else
             {
-                dc.DrawEllipse(null, Pen(Light, 1.35), new Point(19.8, 18), 8.6, 8.6);
-                dc.DrawEllipse(null, Pen(Light, 1.5), new Point(19.8, 18), 4.5, 4.5);
-                dc.DrawEllipse(Light, null, new Point(19.8, 18), 1.6, 1.6);
+                dc.DrawEllipse(null, Pen(theme.OnAccent, 1.35), new Point(19.8, 18), 8.6, 8.6);
+                dc.DrawEllipse(null, Pen(theme.OnAccent, 1.5), new Point(19.8, 18), 4.5, 4.5);
+                dc.DrawEllipse(theme.OnAccent, null, new Point(19.8, 18), 1.6, 1.6);
             }
 
             dc.Pop();
-            dc.DrawRoundedRectangle(null, Outline, square, 8.5, 8.5);
+            dc.DrawRoundedRectangle(null, outline, square, 8.5, 8.5);
             double x = 42;
             double avail = W - 170;
             string title = Track.Active ? Track.Title : "网易云音乐";
@@ -334,26 +328,27 @@ namespace LilithMusic
             dc.Pop();
             if (Length > 0 && (!follow || Hotspot == 0))
             {
-                dc.DrawLine(Pen(Faint, 1.1), new Point(x, 33.5), new Point(W - 128, 33.5));
+                dc.DrawLine(Pen(theme.Divider, 1.1), new Point(x, 33.5), new Point(W - 128, 33.5));
                 dc.DrawLine(Pen(beat, 1.15), new Point(x, 33.5), new Point(x + avail * Math.Min(1, Second / Length), 33.5));
             }
 
             if (!flat)
-                dc.DrawLine(Pen(Faint, .8), new Point(W - 120, 10), new Point(W - 120, 26));
+                dc.DrawLine(Pen(theme.Divider, .8), new Point(W - 120, 10), new Point(W - 120, 26));
             for (int i = 1; i <= 4; i++)
             {
                 double cx = W - (i == 1 ? 104 : i == 2 ? 72.5 : i == 3 ? 41.5 : 17);
                 dc.PushTransform(new TranslateTransform(cx, 18));
                 if (i == 2 && !follow)
-                    dc.DrawEllipse(Hotspot == i ? SoftRose : Coral, null, new Point(), 12.6, 12.6);
+                    dc.DrawEllipse(Hotspot == i ? theme.AccentHover : beat, null, new Point(), 12.6, 12.6);
                 else if (Hotspot == i)
-                    dc.DrawEllipse(Design.Shade, null, new Point(), 11, 11);
+                    dc.DrawEllipse(theme.Hover, null, new Point(), 11, 11);
                 bool enabled = i == 1 ? Track.Prev : i == 3 ? Track.Next : true;
                 if (i != 4)
                 {
                     if (i == 2 && follow)
                         dc.PushTransform(new ScaleTransform(1.28, 1.28));
-                    dc.DrawGeometry(enabled ? mainInk : Half, null, i == 1 ? Prev : i == 3 ? Next : Track.Playing ? Pause : Play);
+                    var ink = i == 2 && !follow ? theme.OnAccent : enabled ? mainInk : theme.Disabled;
+                    dc.DrawGeometry(ink, null, i == 1 ? Prev : i == 3 ? Next : Track.Playing ? Pause : Play);
                     if (i == 2 && follow)
                         dc.Pop();
                 }

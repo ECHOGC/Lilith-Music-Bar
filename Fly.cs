@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Interop;
 using Microsoft.Win32;
 using System.Diagnostics;
 
@@ -18,50 +19,57 @@ namespace LilithMusic
         readonly List<Border> rows = new List<Border>();
         readonly TextBlock TitleLabel, ArtistLabel, Message, Clock, Mode;
         readonly Border Cover, Toggle, Online;
-        readonly Border Panel;
+        readonly Border Panel, frame;
+        readonly GlassLayer glass = new GlassLayer();
+        MusicTheme theme;
+        bool native, closed;
+#if QA
+        internal GlassLayer TestLayer { get { return glass; } }
+#endif
         readonly StackPanel Options;
         int active = -2;
         double pauseScroll;
         public bool Busy, Config;
 
-        public static TextBlock Text(string t, double size, Brush ink, bool bold)
+        static TextBlock Text(string t, double size, Tone ink, bool bold)
         {
-            return new TextBlock
+            var text = new TextBlock
             {
                 Text = t,
-                Foreground = ink,
                 FontSize = size,
                 FontFamily = Design.Font,
                 FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
+            text.SetResourceReference(TextBlock.ForegroundProperty, ink);
+            return text;
         }
 
         public static Border Button(string title, string tip, Action action, bool accent = false)
         {
-            var label = Text(title, 12.4, Design.White, true);
+            var label = Text(title, 12.4, accent ? Tone.OnAccent : Tone.Text, true);
             label.HorizontalAlignment = HorizontalAlignment.Center;
-            var idle = accent ? Design.Hot : Design.Ink("#13FFFFFF");
-            var over = accent ? Design.Ink("#FF8595") : Design.Ink("#28FFFFFF");
+            var idle = accent ? Tone.Accent : Tone.Button;
+            var over = accent ? Tone.AccentHover : Tone.Hover;
             var b = new Border
             {
                 CornerRadius = new CornerRadius(9),
                 Cursor = Cursors.Hand,
-                Background = idle,
                 Child = label,
                 Padding = new Thickness(10, 5, 10, 5),
                 Margin = new Thickness(2, 0, 2, 0),
                 MinHeight = 29,
                 ToolTip = tip
             };
+            b.SetResourceReference(Border.BackgroundProperty, idle);
             b.MouseEnter += delegate
             {
-                b.Background = over;
+                b.SetResourceReference(Border.BackgroundProperty, over);
             };
             b.MouseLeave += delegate
             {
-                b.Background = idle;
+                b.SetResourceReference(Border.BackgroundProperty, idle);
             };
             b.MouseLeftButtonUp += delegate (object o, MouseButtonEventArgs e)
             {
@@ -97,22 +105,19 @@ namespace LilithMusic
             {
                 LastChildFill = true
             };
-            Content = new Border
+            frame = new Border
             {
                 Padding = new Thickness(16, 14, 16, 13),
-                CornerRadius = new CornerRadius(19),
-                BorderBrush = Design.Ink("#43A6B4DA"),
                 BorderThickness = new Thickness(1),
-                Background = Design.Ink("#FC161823"),
                 Child = main
             };
+            Content = frame;
             var header = new DockPanel
             {
                 Margin = new Thickness(0, 0, 0, 11)
             };
             Cover = new Border
             {
-                Background = Design.Hot,
                 CornerRadius = new CornerRadius(11),
                 Width = 51,
                 Height = 51,
@@ -121,7 +126,7 @@ namespace LilithMusic
             Side(header, Cover, System.Windows.Controls.Dock.Left);
             var x = Button("×", "收起", Close);
             x.VerticalAlignment = VerticalAlignment.Center;
-            var more = Button("···", "音乐条背景与歌词设置", delegate
+            var more = Button("···", "界面主题与歌词设置", delegate
             {
                 Settings(!Config);
             });
@@ -133,8 +138,8 @@ namespace LilithMusic
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 0)
             };
-            TitleLabel = Text("", 16, Design.White, true);
-            ArtistLabel = Text("", 12, Design.Soft, false);
+            TitleLabel = Text("", 16, Tone.Text, true);
+            ArtistLabel = Text("", 12, Tone.Muted, false);
             ArtistLabel.Margin = new Thickness(0, 3, 0, 0);
             group.Children.Add(TitleLabel);
             group.Children.Add(ArtistLabel);
@@ -148,9 +153,9 @@ namespace LilithMusic
             {
                 Margin = new Thickness(3, 0, 3, 9)
             };
-            Clock = Text("", 11.5, Design.Soft, false);
+            Clock = Text("", 11.5, Tone.Muted, false);
             Side(info, Clock, System.Windows.Controls.Dock.Right);
-            Message = Text("", 11.4, Design.Soft, false);
+            Message = Text("", 11.4, Tone.Muted, false);
             info.Children.Add(Message);
             foot.Children.Add(info);
             var strip = new DockPanel();
@@ -203,7 +208,6 @@ namespace LilithMusic
             Panel = new Border
             {
                 CornerRadius = new CornerRadius(13),
-                Background = Design.Ink("#B110121C"),
                 Padding = new Thickness(8, 5, 8, 5),
                 Child = scroll
             };
@@ -214,7 +218,7 @@ namespace LilithMusic
                 Margin = new Thickness(0, 2, 0, 0)
             };
             AddAnchors();
-            Mode = Text("音乐条背景", 13.2, Design.White, true);
+            Mode = Text("界面主题", 13.2, Tone.Text, true);
             AddSkins();
             Online = Button("", "找不到本地 LRC 时向网易云查询歌名、歌手和歌曲编号", ToggleMatching);
             AddOption(Online);
@@ -233,7 +237,7 @@ namespace LilithMusic
                 Settings(false);
             }));
             AddOption(sources);
-            var hint = Text("拖动封面或文字可移动。任务栏空位不足时，音乐条会移到旁边。", 12, Design.Soft, false);
+            var hint = Text("拖动封面或文字可移动。任务栏空位不足时，音乐条会移到旁边。", 12, Tone.Muted, false);
             hint.TextWrapping = TextWrapping.Wrap;
             hint.Margin = new Thickness(4, 5, 3, 5);
             Options.Children.Add(hint);
@@ -269,70 +273,52 @@ namespace LilithMusic
                 else if (e.Key == Key.Space)
                     host.Execute(0);
             };
+            IsVisibleChanged += delegate { if (!IsVisible) glass.Hide(); };
+            Closed += delegate
+            {
+                closed = true;
+                glass.Dispose();
+                ResetPreview();
+            };
+            ApplyTheme();
             Settings(menu);
             Refresh();
         }
 
         readonly List<Border> cards = new List<Border>();
         readonly List<TextBlock> marks = new List<TextBlock>();
-        readonly TextBlock description = Text("", 11.3, Design.Soft, false);
-        readonly TextBlock followLabel = Text("", 11, Design.Soft, false);
+        readonly TextBlock description = Text("", 11.3, Tone.Muted, false);
+        readonly TextBlock followLabel = Text("", 11, Tone.Muted, false);
+        TextBlock followName;
         readonly System.Windows.Threading.DispatcherTimer dwell = new System.Windows.Threading.DispatcherTimer();
         int hovered = -1;
-        static readonly Brush cardEdge = Design.Ink("#20FFFFFF"), cardBg = Design.Ink("#0CFFFFFF"), cardOver = Design.Ink("#24FFFFFF"), cardOn = Design.Ink("#24FF6881");
 
         Border Swatch(int i)
         {
-            string[] start =
-            {
-                "#76445E",
-                "#738FE3",
-                "#5A6883",
-                "#C6EDFF",
-                "#40516D",
-                "#7973A4"
-            };
-            string[] end =
-            {
-                "#10111C",
-                "#64D9BE",
-                "#242D45",
-                "#566897",
-                "#1F2132",
-                "#33354A"
-            };
-            var g = new LinearGradientBrush(Design.ColorOf(start[i]), Design.ColorOf(end[i]), 37);
+            var sample = MusicTheme.For((Skin)i, false);
             var square = new Border
             {
                 Width = 22,
                 Height = 22,
-                Background = g,
+                Background = sample.Surface,
                 CornerRadius = new CornerRadius(6),
                 BorderBrush = Design.Edge,
                 BorderThickness = new Thickness(.7)
             };
-            if (i == 1 || i == 2)
+            if ((Skin)i == Skin.Clear)
             {
-                var grid = new Grid();
-                if (i == 2)
+                var tile = new DrawingGroup();
+                tile.Children.Add(new GeometryDrawing(Design.Ink("#434B5F"), null, new RectangleGeometry(new Rect(0, 0, 10, 10))));
+                tile.Children.Add(new GeometryDrawing(Design.Ink("#99A2BB"), null, Geometry.Parse("M0,0 H5 V5 H0 Z M5,5 H10 V10 H5 Z")));
+                square.Background = new DrawingBrush(tile)
                 {
-                    var tile = new DrawingGroup();
-                    tile.Children.Add(new GeometryDrawing(Design.Ink("#434B5F"), null, new RectangleGeometry(new Rect(0, 0, 10, 10))));
-                    tile.Children.Add(new GeometryDrawing(Design.Ink("#99A2BB"), null, Geometry.Parse("M0,0 H5 V5 H0 Z M5,5 H10 V10 H5 Z")));
-                    square.Background = new DrawingBrush(tile)
-                    {
-                        TileMode = TileMode.Tile,
-                        Viewport = new Rect(0, 0, 10, 10),
-                        ViewportUnits = BrushMappingMode.Absolute
-                    };
-                }
-                else
-                {
-                    grid.Children.Add(new Border { Height = 4, Width = 15, CornerRadius = new CornerRadius(2), Background = Design.White });
-                }
-
-                square.Child = grid;
+                    TileMode = TileMode.Tile,
+                    Viewport = new Rect(0, 0, 10, 10),
+                    ViewportUnits = BrushMappingMode.Absolute
+                };
             }
+            else
+                square.Child = new Border { Height = 4, Width = 14, CornerRadius = new CornerRadius(2), Background = sample.Accent };
 
             return square;
         }
@@ -375,12 +361,13 @@ namespace LilithMusic
                 var sw = Swatch(i);
                 sw.Margin = new Thickness(0, 0, 7, 0);
                 Side(row, sw, System.Windows.Controls.Dock.Left);
-                var tick = Text("✓", 12.5, Design.Hot, true);
+                var tick = Text("✓", 12.5, Tone.Accent, true);
                 tick.FontFamily = new FontFamily("Segoe UI Symbol");
                 Side(row, tick, System.Windows.Controls.Dock.Right);
                 marks.Add(tick);
-                string name = i == 1 && host.Position.Active != Anchor.PowerToys ? "单色透明" : Skins.Names[i];
-                row.Children.Add(Text(name, 12, Design.White, true));
+                var name = Text(Skins.Names[i], 12, Tone.Text, true);
+                if (i == (int)Skin.Follow) followName = name;
+                row.Children.Add(name);
                 var b = new Border
                 {
                     Child = row,
@@ -424,11 +411,6 @@ namespace LilithMusic
                 if (Config && IsVisible && hovered >= 0)
                     host.SelectSkin((Skin)hovered, false);
             };
-            Closed += delegate
-            {
-                ResetPreview();
-            };
-            UpdateSkins();
         }
 
         void ResetPreview()
@@ -437,29 +419,59 @@ namespace LilithMusic
             hovered = -1;
             if (host.Active != host.Selected)
                 host.SelectSkin(host.Selected, false);
+            if (!closed) UpdateSkins();
+        }
+
+        public void ApplyTheme()
+        {
+            if (closed) return;
+            var next = MusicTheme.For(host.Active, host.FollowLight);
+            Skin material = host.Active == Skin.Follow && host.Position.Active == Anchor.PowerToys
+                ? host.Appearance.Material : host.Active;
+            bool useGlass = false;
+            if (IsVisible && host.EffectsEnabled && Skins.Native(material) != 0)
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                var r = Dock.Bounds(hwnd);
+                useGlass = glass.Sync(hwnd, r.L, r.T, r.W, r.H, material, true, next.Light);
+            }
+            else if (native) glass.Hide();
+
+            if (theme != next || native != useGlass)
+            {
+                native = useGlass;
+                theme = next;
+                theme.Apply(frame.Resources);
+                if (host.Track.Cover == null) Cover.Background = theme.Placeholder;
+                frame.Background = native ? theme.Glass : theme.Surface;
+                frame.BorderBrush = theme.Edge;
+                frame.CornerRadius = new CornerRadius(native ? 8 : 19);
+                Panel.Background = theme.Well;
+            }
             UpdateSkins();
         }
 
-        public void UpdateSkins()
+        void UpdateSkins()
         {
             int current = (int)host.Selected;
             for (int i = 0; i < cards.Count; i++)
             {
                 var on = i == current;
                 var over = i == hovered;
-                cards[i].BorderBrush = on ? Design.Hot : over ? Design.Soft : cardEdge;
-                cards[i].Background = on ? cardOn : over ? cardOver : cardBg;
+                cards[i].BorderBrush = on ? theme.Accent : over ? theme.Muted : theme.CardEdge;
+                cards[i].Background = on ? theme.Selection : over ? theme.Hover : theme.Card;
                 marks[i].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             }
 
+            followName.Text = host.Position.Active == Anchor.PowerToys ? Skins.Names[(int)Skin.Follow] : "单色透明";
             followLabel.Text = host.Position.Active == Anchor.PowerToys
                 ? "Dock · " + host.Appearance.Name : host.Position.Status;
             int shown = hovered >= 0 ? hovered : current;
-            description.Text = hovered < 0 ? "悬停预览，点击保存。只改变音乐条的背景。" : Skins.Notes[shown];
+            description.Text = hovered < 0 ? "悬停预览音乐条和面板，点击保存主题。" : Skins.Notes[shown];
             if (hovered == 1 && host.Position.Active != Anchor.PowerToys)
-                description.Text = "隐藏底色，使用单色播放控件。";
-            if (Skins.Native(host.Active) != 0 && !host.HasGlass && shown == (int)host.Active)
-                description.Text = "系统材质暂不可用，当前使用深色替代底纹。";
+                description.Text = "音乐条隐藏底色，展开后使用单色面板。";
+            if (Skins.Native(host.Active) != 0 && (!host.HasGlass || !native) && shown == (int)host.Active)
+                description.Text = "系统材质暂不可用，当前使用同色系底纹。";
         }
 
         void AddOption(FrameworkElement item)
@@ -575,14 +587,14 @@ namespace LilithMusic
                 Stretch = Stretch.UniformToFill
             }
 
-            : Brand.Fallback;
+            : theme.Placeholder;
             lines.Children.Clear();
             rows.Clear();
             active = -2;
             pauseScroll = 0;
             if (host.Sheet.Cues.Count == 0)
             {
-                var text = Text(host.Sheet.Source, 14, Design.White, true);
+                var text = Text(host.Sheet.Source, 14, Tone.Text, true);
                 text.HorizontalAlignment = HorizontalAlignment.Center;
                 text.Margin = new Thickness(0, 70, 0, 12);
                 lines.Children.Add(text);
@@ -601,10 +613,10 @@ namespace LilithMusic
             {
                 var line = entry;
                 var panel = new DockPanel();
-                var time = Text(Design.Time(line.Time), 10.5, Design.Soft, false);
+                var time = Text(Design.Time(line.Time), 10.5, Tone.Muted, false);
                 time.Width = 44;
                 Side(panel, time, System.Windows.Controls.Dock.Left);
-                var label = Text(line.Text, 13.7, Design.Soft, false);
+                var label = Text(line.Text, 13.7, Tone.Muted, false);
                 label.TextWrapping = TextWrapping.Wrap;
                 panel.Children.Add(label);
                 var block = new Border
@@ -620,7 +632,7 @@ namespace LilithMusic
                 block.MouseEnter += delegate
                 {
                     if (block != At(active))
-                        block.Background = Design.Shade;
+                        block.SetResourceReference(Border.BackgroundProperty, Tone.Hover);
                 };
                 block.MouseLeave += delegate
                 {
@@ -650,9 +662,12 @@ namespace LilithMusic
         {
             if (row == null)
                 return;
-            row.Background = selected ? Design.Ink("#32FF627C") : Brushes.Transparent;
+            if (selected || row.IsMouseOver)
+                row.SetResourceReference(Border.BackgroundProperty, selected ? Tone.Selection : Tone.Hover);
+            else
+                row.Background = Brushes.Transparent;
             var label = (TextBlock)row.Tag;
-            label.Foreground = selected ? Design.Ink("#FFAFBB") : Design.Soft;
+            label.SetResourceReference(TextBlock.ForegroundProperty, selected ? Tone.Highlight : Tone.Muted);
             label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
         }
 
