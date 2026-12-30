@@ -35,7 +35,7 @@ namespace LilithMusic
         {
             "深色渐变胶囊，播放键与当前歌词用珊瑚红点亮。",
             "音乐条透出 Dock，展开面板跟随它的材质与明暗。",
-            "透明音乐条保留珊瑚红，展开时用半透明底色衬托文字。",
+            "音乐条无底色。选中后可调节面板的透明度和背景模糊。",
             "冰蓝色亚克力，柔化背后的桌面色彩。",
             "雾蓝色云母，底色随桌面壁纸变化。",
             "淡紫色云母 Alt，突出播放控件与当前歌词。"
@@ -168,15 +168,29 @@ namespace LilithMusic
             }
         }
 
-        static bool Set(IntPtr h, int prop, int status)
+        internal static bool Set(IntPtr h, int prop, int status)
         {
             return DwmSetWindowAttribute(h, prop, ref status, 4) == 0;
         }
 
         public void Hide()
         {
-            if (Handle != IntPtr.Zero && IsWindowVisible(Handle))
-                ShowWindow(Handle, 0);
+            HideSurface(Handle);
+        }
+
+        internal static void HideSurface(IntPtr hwnd)
+        {
+            if (hwnd != IntPtr.Zero && IsWindowVisible(hwnd)) ShowWindow(hwnd, 0);
+        }
+
+        internal static bool PlaceBelow(IntPtr surface, IntPtr front, int x, int y, int w, int h)
+        {
+            var r = Dock.Bounds(surface);
+            if (IsWindowVisible(surface) && r.L == x && r.T == y && r.W == w && r.H == h && GetWindow(front, 2) == surface)
+                return true;
+            if (SetWindowPos(surface, front, x, y, w, h, 0x0010 | 0x0040 | 0x0200)) return true;
+            HideSurface(surface);
+            return false;
         }
 
         public bool Sync(IntPtr front, int x, int y, int w, int h, Skin selected, bool allowed, bool light = false)
@@ -240,17 +254,7 @@ namespace LilithMusic
                     material = type;
                 }
 
-                var r = Dock.Bounds(Handle);
-                if (!IsWindowVisible(Handle) || r.L != x || r.T != y || r.W != w || r.H != h || GetWindow(front, 2) != Handle)
-                {
-                    if (!SetWindowPos(Handle, front, x, y, w, h, 0x0010 | 0x0040 | 0x0200))
-                    {
-                        Hide();
-                        return false;
-                    }
-                }
-
-                return true;
+                return PlaceBelow(Handle, front, x, y, w, h);
             }
             catch
             {

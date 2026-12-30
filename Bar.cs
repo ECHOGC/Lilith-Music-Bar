@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.IO;
+using System.Globalization;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Threading;
@@ -38,6 +39,10 @@ namespace LilithMusic
         }
 
         public bool Online { get; private set; }
+        public const int DefaultTransparency = 23, DefaultBlur = 0;
+        public int ClearTransparency { get; private set; }
+        public int ClearBlur { get; private set; }
+        double clearSaveAt;
 
         CancellationTokenSource lookup;
         readonly Player player = new Player();
@@ -51,6 +56,9 @@ namespace LilithMusic
         public Skin Active = Skin.Classic;
         public bool HasGlass;
         public bool EffectsEnabled { get; private set; }
+#if QA
+        internal void TestEffects(bool enabled) { EffectsEnabled = enabled; }
+#endif
         public bool FollowLight { get { return Position.Active == Anchor.PowerToys && Appearance.Light; } }
         double nextAppearance;
         readonly bool testing;
@@ -94,6 +102,8 @@ namespace LilithMusic
         public Bar(bool test = false)
         {
             testing = test;
+            ClearTransparency = DefaultTransparency;
+            ClearBlur = DefaultBlur;
             Title = "Lilith Music Bar";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -117,6 +127,10 @@ namespace LilithMusic
                             Online = (line == "network=on");
                         if (line.StartsWith("background="))
                             Selected = Active = Skins.Parse(line.Substring(11));
+                        if (line.StartsWith("clearTransparency=", StringComparison.Ordinal))
+                            ClearTransparency = ReadPercent(line, DefaultTransparency);
+                        if (line.StartsWith("clearBlur=", StringComparison.Ordinal))
+                            ClearBlur = ReadPercent(line, DefaultBlur);
                         Position.Read(line);
                     }
             }
@@ -156,6 +170,7 @@ namespace LilithMusic
             };
             Closed += delegate
             {
+                FlushClearPanel();
                 glass.Dispose();
             };
             IsVisibleChanged += delegate
@@ -178,11 +193,43 @@ namespace LilithMusic
             Tick();
         }
 
+        static int ClampPercent(int value)
+        {
+            return Math.Max(0, Math.Min(100, value));
+        }
+
+        static int ReadPercent(string line, int fallback)
+        {
+            int value;
+            return int.TryParse(line.Substring(line.IndexOf('=') + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out value)
+                ? ClampPercent(value) : fallback;
+        }
+
+        public void SetClearPanel(int transparency, int blur)
+        {
+            transparency = ClampPercent(transparency);
+            blur = ClampPercent(blur);
+            if (ClearTransparency == transparency && ClearBlur == blur) return;
+            ClearTransparency = transparency;
+            ClearBlur = blur;
+            clearSaveAt = Player.Now + .3;
+            if (fly != null) fly.ApplyTheme();
+            if (testing) Save();
+        }
+
+        void FlushClearPanel()
+        {
+            if (clearSaveAt > 0) Save();
+        }
+
         void Save()
         {
+            clearSaveAt = 0;
             try
             {
-                File.WriteAllText(prefs, "network=" + (Online ? "on" : "off") + "\r\nbackground=" + Selected + "\r\n" + Position.Settings());
+                File.WriteAllText(prefs, "network=" + (Online ? "on" : "off") + "\r\nbackground=" + Selected
+                    + "\r\nclearTransparency=" + ClearTransparency.ToString(CultureInfo.InvariantCulture)
+                    + "\r\nclearBlur=" + ClearBlur.ToString(CultureInfo.InvariantCulture) + "\r\n" + Position.Settings());
             }
             catch
             {
@@ -266,6 +313,7 @@ namespace LilithMusic
             fly = f;
             f.Closed += delegate
             {
+                FlushClearPanel();
                 if (fly == f)
                     fly = null;
                 if (Active != Selected)
@@ -470,6 +518,7 @@ namespace LilithMusic
             if (quitting)
                 return;
             double now = Player.Now;
+            if (clearSaveAt > 0 && now >= clearSaveAt) Save();
             if (now >= nextDock)
             {
                 Anchor previous = Position.Active;
@@ -535,6 +584,7 @@ namespace LilithMusic
             if (lookup != null)
                 lookup.Cancel();
             timer.Stop();
+            FlushClearPanel();
             if (fly != null)
                 fly.Close();
             glass.Dispose();
