@@ -11,7 +11,7 @@ using System.Diagnostics;
 
 namespace LilithMusic
 {
-    sealed class Fly : Window
+    sealed partial class Fly : Window
     {
         readonly Bar host;
         readonly StackPanel lines = new StackPanel();
@@ -21,10 +21,13 @@ namespace LilithMusic
         readonly Border Cover, Toggle, Online;
         readonly Border Panel, frame;
         readonly GlassLayer glass = new GlassLayer();
+        readonly Backdrop backdrop = new Backdrop();
+        int appliedTransparency = -1;
         MusicTheme theme;
         bool native, closed;
 #if QA
         internal GlassLayer TestLayer { get { return glass; } }
+        internal bool BlurActive { get { return backdrop.Active; } }
 #endif
         readonly StackPanel Options;
         int active = -2;
@@ -220,6 +223,7 @@ namespace LilithMusic
             AddAnchors();
             Mode = Text("界面主题", 13.2, Tone.Text, true);
             AddSkins();
+            AddClearControls();
             Online = Button("", "找不到本地 LRC 时向网易云查询歌名、歌手和歌曲编号", ToggleMatching);
             AddOption(Online);
             var sources = new System.Windows.Controls.Primitives.UniformGrid
@@ -237,7 +241,7 @@ namespace LilithMusic
                 Settings(false);
             }));
             AddOption(sources);
-            var hint = Text("拖动封面或文字可移动。任务栏空位不足时，音乐条会移到旁边。", 12, Tone.Muted, false);
+            hint = Text("拖动封面或文字可移动。任务栏空位不足时，音乐条会移到旁边。", 12, Tone.Muted, false);
             hint.TextWrapping = TextWrapping.Wrap;
             hint.Margin = new Thickness(4, 5, 3, 5);
             Options.Children.Add(hint);
@@ -270,13 +274,21 @@ namespace LilithMusic
             {
                 if (e.Key == Key.Escape)
                     Close();
-                else if (e.Key == Key.Space)
+                else if (e.Key == Key.Space && !clearControls.IsKeyboardFocusWithin)
                     host.Execute(0);
             };
-            IsVisibleChanged += delegate { if (!IsVisible) glass.Hide(); };
+            IsVisibleChanged += delegate
+            {
+                if (!IsVisible)
+                {
+                    glass.Hide();
+                    backdrop.Hide();
+                }
+            };
             Closed += delegate
             {
                 closed = true;
+                backdrop.Dispose();
                 glass.Dispose();
                 ResetPreview();
             };
@@ -327,7 +339,7 @@ namespace LilithMusic
         {
             var choices = new System.Windows.Controls.Primitives.UniformGrid
             {
-                Columns = 3, Margin = new Thickness(1, 0, 1, 12)
+                Columns = 3, Margin = new Thickness(1, 0, 1, 8)
             };
             string[] names = { "悬浮岛", "Windows 任务栏", "PowerToys 顶栏" };
             string[] tips = { "自由拖动，不吸附屏幕边缘", "优先使用任务栏空位", "跟随顶部快捷栏，找不到时临时悬浮" };
@@ -344,7 +356,7 @@ namespace LilithMusic
         {
             var section = new DockPanel
             {
-                Margin = new Thickness(3, 0, 3, 5)
+                Margin = new Thickness(3, 0, 3, 3)
             };
             Side(section, followLabel, System.Windows.Controls.Dock.Right);
             section.Children.Add(Mode);
@@ -402,7 +414,7 @@ namespace LilithMusic
             }
 
             Options.Children.Add(pick);
-            description.Margin = new Thickness(4, 2, 3, 7);
+            description.Margin = new Thickness(4, 1, 3, 4);
             Options.Children.Add(description);
             dwell.Interval = TimeSpan.FromMilliseconds(180);
             dwell.Tick += delegate
@@ -437,17 +449,34 @@ namespace LilithMusic
             }
             else if (native) glass.Hide();
 
-            if (theme != next || native != useGlass)
+            int tint = host.Active == Skin.Clear ? host.ClearTransparency : -1;
+            if (IsVisible && tint >= 0 && BlurAvailable && host.ClearBlur > 0)
+                backdrop.Sync(new WindowInteropHelper(this).Handle, host.ClearBlur, Width);
+            else if (backdrop.Active) backdrop.Hide();
+
+            bool changed = theme != next || native != useGlass;
+            if (changed)
             {
                 native = useGlass;
                 theme = next;
                 theme.Apply(frame.Resources);
                 if (host.Track.Cover == null) Cover.Background = theme.Placeholder;
-                frame.Background = native ? theme.Glass : theme.Surface;
                 frame.BorderBrush = theme.Edge;
                 frame.CornerRadius = new CornerRadius(native ? 8 : 19);
-                Panel.Background = theme.Well;
             }
+            if (changed || tint != appliedTransparency)
+            {
+                appliedTransparency = tint;
+                frame.Background = tint >= 0 ? theme.ClearSurface(tint) : native ? theme.Glass : theme.Surface;
+                Panel.Background = tint >= 0 ? theme.ClearWell(tint) : theme.Well;
+                // Keep the controls legible even over a bright background.
+                frame.Child.Effect = tint > 40 ? new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Colors.Black, ShadowDepth = 0, BlurRadius = 4,
+                    Opacity = Math.Min(1, (tint - 40) / 30.0)
+                } : null;
+            }
+            UpdateClearControls();
             UpdateSkins();
         }
 
@@ -468,6 +497,9 @@ namespace LilithMusic
                 ? "Dock · " + host.Appearance.Name : host.Position.Status;
             int shown = hovered >= 0 ? hovered : current;
             description.Text = hovered < 0 ? "悬停预览音乐条和面板，点击保存主题。" : Skins.Notes[shown];
+            if (shown == (int)Skin.Clear && host.Selected == Skin.Clear)
+                description.Text = BlurAvailable ? "拖动即可预览并保存，仅调整展开面板的背景。"
+                    : "背景模糊暂不可用，请检查 Windows 透明效果。";
             if (hovered == 1 && host.Position.Active != Anchor.PowerToys)
                 description.Text = "音乐条隐藏底色，展开后使用单色面板。";
             if (Skins.Native(host.Active) != 0 && (!host.HasGlass || !native) && shown == (int)host.Active)

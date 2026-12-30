@@ -91,6 +91,34 @@ namespace LilithMusic
             }
         }
 
+        // Keep the original gradient at the default and interpolate both stops
+        // towards the endpoints. A single alpha unit keeps hit testing alive
+        // on the otherwise clear parts of the layered WPF window.
+        public Brush ClearSurface(int percent)
+        {
+            if (percent == Bar.DefaultTransparency) return Surface;
+            var result = (LinearGradientBrush)Surface.Clone();
+            foreach (var stop in result.GradientStops)
+            {
+                var color = stop.Color;
+                color.A = (byte)System.Math.Round(percent < Bar.DefaultTransparency
+                    ? 255 - (255 - color.A) * (double)percent / Bar.DefaultTransparency
+                    : 1 + (color.A - 1) * (100.0 - percent) / (100 - Bar.DefaultTransparency));
+                stop.Color = color;
+            }
+            result.Freeze();
+            return result;
+        }
+
+        public Brush ClearWell(int percent)
+        {
+            if (percent <= Bar.DefaultTransparency) return Well;
+            var result = Well.Clone();
+            result.Opacity = (100.0 - percent) / (100 - Bar.DefaultTransparency);
+            result.Freeze();
+            return result;
+        }
+
         public void Apply(ResourceDictionary colors)
         {
             colors[Tone.Text] = Text;

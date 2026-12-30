@@ -8,8 +8,8 @@ using System.Reflection;
 using System.Windows.Interop;
 using System.Text;
 
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 [assembly: AssemblyProduct("Lilith Music Bar")]
 [assembly: AssemblyTitle("Lilith Music Bar · 网易云歌词条")]
 [assembly: AssemblyDescription("Windows 任务栏、悬浮岛与 PowerToys 顶栏的网易云音乐歌词条")]
@@ -150,6 +150,14 @@ namespace LilithMusic
             var options = (Border)menu.Content;
             Draw(panel, 456, 478, "panel-" + name + ".png");
             Draw(options, 456, 478, "options-" + name + ".png");
+            if (bar.Selected == Skin.Clear)
+            {
+                var bottom = SurroundingBorder(FindLabel(options, "退出音乐条"));
+                var parent = (FrameworkElement)VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(bottom));
+                if (bottom.TranslatePoint(new Point(0, bottom.ActualHeight), parent).Y > parent.ActualHeight ||
+                    FindLabel(options, "面板透明度") == null || FindLabel(options, "背景模糊") == null)
+                    throw new Exception("Clipped clear panel controls");
+            }
             var palette = MusicTheme.For(bar.Active, light);
             if (panel.Background != palette.Surface || options.Background != palette.Surface ||
                 panel.BorderBrush != palette.Edge || options.BorderBrush != palette.Edge)
@@ -173,6 +181,93 @@ namespace LilithMusic
                 FindLabel(card, "✓").Visibility != Visibility.Visible)
                 throw new Exception("Saved theme indicator: " + name);
             return active;
+        }
+
+        static void CheckAlpha(Brush brush, int min, int max)
+        {
+            var gradient = brush as GradientBrush;
+            var solid = brush as SolidColorBrush;
+            if (solid == null && (gradient == null || gradient.GradientStops.Count == 0))
+                throw new Exception("Missing panel tint");
+            var stops = gradient != null ? gradient.GradientStops
+                : new GradientStopCollection { new GradientStop(solid.Color, 0) };
+            foreach (var stop in stops)
+            {
+                double alpha = Math.Round(stop.Color.A * brush.Opacity);
+                if (alpha < min || alpha > max) throw new Exception("Unexpected panel alpha");
+            }
+        }
+
+        static void CheckClearPanel(Bar bar, Fly panel, StringBuilder checks)
+        {
+            var frame = (Border)panel.Content;
+            var palette = MusicTheme.For(Skin.Clear, false);
+            bar.SelectSkin(Skin.Clear, true);
+            panel.ApplyTheme();
+            var transparency = panel.TestTransparency;
+            var blur = panel.TestBlur;
+            if (!transparency.IsVisible || !blur.IsVisible || transparency.Value != 23 || blur.Value != 0)
+                throw new Exception("Clear controls or default values");
+            // This off-screen window is not Bar's live popup. Explicitly refresh
+            // it after each edit, just as Bar would for its attached window.
+            transparency.Value = 0;
+            panel.ApplyTheme();
+            CheckAlpha(frame.Background, 255, 255);
+            transparency.Value = 100;
+            panel.ApplyTheme();
+            CheckAlpha(frame.Background, 0, 1);
+            CheckAlpha(panel.TestWell, 0, 1);
+            if (bar.ClearTransparency != 100 || panel.Opacity != 1 || frame.Opacity != 1 ||
+                FindLabel(frame, "暂停").Foreground != palette.OnAccent)
+                throw new Exception("Transparency must only affect panel tint");
+
+            transparency.Value = 57;
+            if (blur.IsEnabled) blur.Value = 64;
+            else bar.SetClearPanel(57, 64); // A saved preference can outlive system effects.
+            panel.ApplyTheme();
+            CheckAlpha(frame.Background, 90, 130);
+            if (panel.BlurActive != panel.BlurAvailable || (panel.BlurActive && !bar.EffectsEnabled))
+                throw new Exception("Clear blur activation or fallback");
+            bool available = panel.BlurAvailable;
+            if (available)
+            {
+                if (panel.TestMix != 64) throw new Exception("Incorrect blur mix");
+                blur.Value = 100;
+                panel.ApplyTheme();
+                if (panel.TestMix != 100) throw new Exception("Maximum blur mix");
+                blur.Value = 64;
+                panel.ApplyTheme();
+                bar.TestEffects(false);
+                panel.ApplyTheme();
+                if (panel.BlurActive || blur.IsEnabled || !transparency.IsEnabled || bar.ClearBlur != 64)
+                    throw new Exception("Disabled effects must preserve the blur preference");
+                bar.TestEffects(true);
+                panel.ApplyTheme();
+                if (panel.TestMix != 64 || !blur.IsEnabled) throw new Exception("Blur recovery");
+            }
+            var restored = new Bar(true);
+            if (restored.ClearTransparency != 57 || restored.ClearBlur != 64 ||
+                restored.Selected != Skin.Clear || restored.Online != bar.Online ||
+                restored.Position.Choice != bar.Position.Choice)
+                throw new Exception("Clear settings round trip");
+            bar.SelectSkin(Skin.Classic, true);
+            panel.ApplyTheme();
+            if (panel.BlurActive || transparency.IsVisible || blur.IsVisible ||
+                frame.Background != MusicTheme.For(Skin.Classic, false).Surface)
+                throw new Exception("Clear effects leaked into another theme");
+            bar.SelectSkin(Skin.Clear, true);
+            panel.ApplyTheme();
+            if (transparency.Value != 57 || blur.Value != 64 || panel.BlurActive != available)
+                throw new Exception("Clear values lost on theme switch");
+            panel.ResetClear();
+            panel.ApplyTheme();
+            restored = new Bar(true);
+            if (transparency.Value != 23 || blur.Value != 0 || panel.BlurActive || frame.Child.Effect != null ||
+                frame.Background != palette.Surface || panel.TestWell != palette.Well ||
+                restored.ClearTransparency != 23 || restored.ClearBlur != 0)
+                throw new Exception("Clear reset did not restore the original panel");
+            bar.SelectSkin(Skin.Classic, true);
+            checks.AppendLine("PASS clear sliders, tint endpoints, theme isolation, restore, reset; native blur=" + available);
         }
 
         static void CheckOpenPanel(Bar bar, StringBuilder checks)
@@ -212,6 +307,7 @@ namespace LilithMusic
                     else if (frame.Background != palette.Surface)
                         throw new Exception("Unexpected fallback surface");
                 }
+                CheckClearPanel(bar, panel, checks);
                 bar.SelectSkin(Skin.Clear, false);
                 panel.ApplyTheme();
                 if (frame.Background != MusicTheme.For(Skin.Clear, false).Surface)
@@ -245,6 +341,14 @@ namespace LilithMusic
             File.WriteAllText(prefs, "network=unknown\r\n");
             if (new Bar(true).Online)
                 throw new Exception("Unknown settings must fail closed");
+            File.WriteAllText(prefs, "clearTransparency=-12\r\nclearBlur=130\r\n");
+            var invalid = new Bar(true);
+            if (invalid.ClearTransparency != 0 || invalid.ClearBlur != 100)
+                throw new Exception("Clear preferences out of bounds");
+            File.WriteAllText(prefs, "clearTransparency=unknown\r\nclearBlur=\r\n");
+            invalid = new Bar(true);
+            if (invalid.ClearTransparency != 23 || invalid.ClearBlur != 0)
+                throw new Exception("Invalid clear preferences should use defaults");
             a.Track = d.Track = new Snapshot
             {
                 Title = "夜航信号",
