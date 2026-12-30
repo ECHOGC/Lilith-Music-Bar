@@ -33,12 +33,12 @@ namespace LilithMusic
         };
         public static readonly string[] Notes =
         {
-            "保留原版的深色渐变、细描边与珊瑚红播放键。",
-            "透出快捷栏原有的材质，文字跟随它的明暗。",
-            "隐藏底色与边框，保留珊瑚红播放键和文字阴影。",
-            "使用 Windows 桌面亚克力，让背后的颜色柔和透出。",
-            "使用 Windows 云母，取色随桌面壁纸变化。",
-            "使用对比度更明显的 Windows 云母变体。"
+            "深色渐变胶囊，播放键与当前歌词用珊瑚红点亮。",
+            "音乐条透出 Dock，展开面板跟随它的材质与明暗。",
+            "透明音乐条保留珊瑚红，展开时用半透明底色衬托文字。",
+            "冰蓝色亚克力，柔化背后的桌面色彩。",
+            "雾蓝色云母，底色随桌面壁纸变化。",
+            "淡紫色云母 Alt，突出播放控件与当前歌词。"
         };
 
         public static int Native(Skin s)
@@ -81,6 +81,7 @@ namespace LilithMusic
     {
         public string Name = "当前背景";
         public bool Light;
+        public Skin Material = Skin.Clear;
         DateTime stamp;
         string theme = "Dark";
         readonly string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Packages\Microsoft.CommandPalette_8wekyb3d8bbwe\LocalState\settings.json");
@@ -103,8 +104,11 @@ namespace LilithMusic
 
                     var top = new JavaScriptSerializer().Deserialize<Map>(json);
                     var panel = top["DockSettings"] as Map;
-                    string value = Convert.ToString(panel["Backdrop"]);
-                    Name = value == "Transparent" ? "透明" : value == "Acrylic" ? "亚克力" : value == "Mica" ? "云母" : value == "MicaAlt" ? "云母 Alt" : "自定义";
+                    string value = panel.ContainsKey("Backdrop") ? Convert.ToString(panel["Backdrop"]) : "";
+                    Skin parsed = Skins.Parse(value);
+                    Material = Skins.Native(parsed) == 0 ? Skin.Clear : parsed;
+                    Name = Material != Skin.Clear ? Skins.Names[(int)Material]
+                        : String.Equals(value, "Transparent", StringComparison.OrdinalIgnoreCase) ? "透明" : "自定义";
                     theme = panel.ContainsKey("Theme") ? Convert.ToString(panel["Theme"]) : "Default";
                     stamp = modified;
                 }
@@ -145,6 +149,7 @@ namespace LilithMusic
         static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
         HwndSource surface;
         int material;
+        bool? lightSurface;
         bool usable = true;
         public IntPtr Handle
         {
@@ -174,7 +179,7 @@ namespace LilithMusic
                 ShowWindow(Handle, 0);
         }
 
-        public bool Sync(IntPtr front, int x, int y, int w, int h, Skin selected, bool allowed)
+        public bool Sync(IntPtr front, int x, int y, int w, int h, Skin selected, bool allowed, bool light = false)
         {
             int type = Skins.Native(selected);
             if (!allowed || type == 0 || front == IntPtr.Zero || w < 1 || h < 1 || !usable)
@@ -206,15 +211,28 @@ namespace LilithMusic
                     };
                     if (DwmExtendFrameIntoClientArea(Handle, ref margin) != 0)
                         throw new InvalidOperationException();
-                    Set(Handle, 20, 1); // dark material
                     Set(Handle, 33, 2); // system corner rounding
                     Set(Handle, 34, unchecked((int)0xfffffffe)); // omit default frame
+                }
+
+                // Dock brightness can change without changing its material.
+                // Keep the same window in the same position while adjusting it.
+                if (lightSurface != light)
+                {
+                    if (!Set(Handle, 20, light ? 0 : 1)) // DWMWA_USE_IMMERSIVE_DARK_MODE
+                    {
+                        Hide();
+                        return false;
+                    }
+
+                    lightSurface = light;
                 }
 
                 if (type != material)
                 {
                     if (!Set(Handle, 38, type) || Applied != type)
                     {
+                        material = 0;
                         Hide();
                         return false;
                     }
@@ -236,7 +254,6 @@ namespace LilithMusic
             }
             catch
             {
-                usable = false;
                 Dispose();
                 return false;
             }
@@ -244,6 +261,7 @@ namespace LilithMusic
 
         public void Dispose()
         {
+            usable = false;
             if (surface == null)
                 return;
             Hide();

@@ -8,13 +8,17 @@ using System.Reflection;
 using System.Windows.Interop;
 using System.Text;
 
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 [assembly: AssemblyProduct("Lilith Music Bar")]
 [assembly: AssemblyTitle("Lilith Music Bar · 网易云歌词条")]
 [assembly: AssemblyDescription("Windows 任务栏、悬浮岛与 PowerToys 顶栏的网易云音乐歌词条")]
 namespace LilithMusic
 {
+#if QA
+    using System.Windows.Controls;
+#endif
+
     static class Program
     {
         internal static readonly string Root = DataFolder();
@@ -113,6 +117,119 @@ namespace LilithMusic
                 encoder.Save(f);
         }
 
+        // Inspect the controls WPF actually rendered. A palette-only check would
+        // miss stale colors on an existing lyric row or a cached button.
+        static TextBlock FindLabel(DependencyObject root, string caption)
+        {
+            var text = root as TextBlock;
+            if (text != null && text.Text == caption)
+                return text;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                var label = FindLabel(child, caption);
+                if (label != null) return label;
+            }
+            return null;
+        }
+
+        static Border SurroundingBorder(TextBlock label)
+        {
+            DependencyObject parent = label;
+            while (parent != null && !(parent is Border))
+                parent = VisualTreeHelper.GetParent(parent);
+            if (parent == null) throw new Exception("Missing themed control");
+            return (Border)parent;
+        }
+
+        static TextBlock CheckPanels(Bar bar, Fly lyrics, Fly menu, string name, bool light)
+        {
+            lyrics.ApplyTheme();
+            menu.ApplyTheme();
+            var panel = (Border)lyrics.Content;
+            var options = (Border)menu.Content;
+            Draw(panel, 456, 478, "panel-" + name + ".png");
+            Draw(options, 456, 478, "options-" + name + ".png");
+            var palette = MusicTheme.For(bar.Active, light);
+            if (panel.Background != palette.Surface || options.Background != palette.Surface ||
+                panel.BorderBrush != palette.Edge || options.BorderBrush != palette.Edge)
+                throw new Exception("Mismatched panel surfaces: " + name);
+            var active = FindLabel(panel, bar.Sheet.Cues[2].Text);
+            var other = FindLabel(panel, bar.Sheet.Cues[1].Text);
+            if (active == null || active.Foreground != palette.Highlight ||
+                SurroundingBorder(active).Background != palette.Selection ||
+                other == null || other.Foreground != palette.Muted)
+                throw new Exception("Lyric highlight: " + name);
+            var play = FindLabel(panel, "暂停");
+            var mode = FindLabel(options, bar.Position.Choice == Anchor.PowerToys ? "PowerToys 顶栏" : "悬浮岛");
+            if (SurroundingBorder(play).Background != palette.Accent || play.Foreground != palette.OnAccent ||
+                SurroundingBorder(mode).Background != palette.Accent || mode.Foreground != palette.OnAccent ||
+                SurroundingBorder(FindLabel(options, "导入 LRC")).Background != palette.Button)
+                throw new Exception("Themed actions: " + name);
+            string saved = bar.Selected == Skin.Follow && bar.Position.Active != Anchor.PowerToys
+                ? "单色透明" : Skins.Names[(int)bar.Selected];
+            var card = SurroundingBorder(FindLabel(options, saved));
+            if (card.BorderBrush != palette.Accent || card.Background != palette.Selection ||
+                FindLabel(card, "✓").Visibility != Visibility.Visible)
+                throw new Exception("Saved theme indicator: " + name);
+            return active;
+        }
+
+        static void CheckOpenPanel(Bar bar, StringBuilder checks)
+        {
+            var panel = new Fly(bar, true)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -6300, Top = -4200, ShowActivated = false
+            };
+            panel.Show();
+            var layer = panel.TestLayer;
+            try
+            {
+                var frame = (Border)panel.Content;
+                var hwnd = new WindowInteropHelper(panel).Handle;
+                var materialHandle = IntPtr.Zero;
+                int supported = 0;
+                foreach (var skin in new[] { Skin.Acrylic, Skin.Mica, Skin.MicaAlt, Skin.Follow })
+                {
+                    bar.Position.Active = Anchor.PowerToys;
+                    bar.Appearance.Material = Skin.Acrylic;
+                    bar.Appearance.Light = skin == Skin.Follow;
+                    bar.SelectSkin(skin, false);
+                    panel.ApplyTheme();
+                    var palette = MusicTheme.For(skin, bar.Appearance.Light);
+                    if (frame.Background == palette.Glass)
+                    {
+                        if (materialHandle == IntPtr.Zero) materialHandle = layer.Handle;
+                        int type = Skins.Native(skin == Skin.Follow ? bar.Appearance.Material : skin);
+                        var front = Dock.Bounds(hwnd);
+                        var back = Dock.Bounds(layer.Handle);
+                        if (layer.Handle != materialHandle || layer.Applied != type ||
+                            front.L != back.L || front.T != back.T || front.W != back.W || front.H != back.H)
+                            throw new Exception("Native flyout placement or lifetime");
+                        supported++;
+                    }
+                    else if (frame.Background != palette.Surface)
+                        throw new Exception("Unexpected fallback surface");
+                }
+                bar.SelectSkin(Skin.Clear, false);
+                panel.ApplyTheme();
+                if (frame.Background != MusicTheme.For(Skin.Clear, false).Surface)
+                    throw new Exception("Transparent flyout fallback");
+                checks.AppendLine("PASS open flyout: native=" + supported + "/4, transparent fallback");
+            }
+            finally
+            {
+                panel.Close();
+                bar.Position.Active = Anchor.Island;
+                bar.Appearance.Light = false;
+                bar.Appearance.Material = Skin.Clear;
+            }
+            if (layer.Handle != IntPtr.Zero || bar.Active != bar.Selected)
+                throw new Exception("Preview cleanup");
+            checks.AppendLine("PASS close rolls back unsaved preview and releases native layer");
+        }
+
         static void Preview()
         {
             Brand.Icon(Path.Combine(Root, "app.ico"));
@@ -174,6 +291,9 @@ namespace LilithMusic
             }
             a.Choose(Anchor.Island);
             checks.AppendLine("PASS modes, free drag, DPI, secondary monitor, taskbar, panel bounds");
+            var f = new Fly(a, false);
+            var settings = new Fly(a, true);
+            TextBlock row = null;
             foreach (Skin skin in Enum.GetValues(typeof(Skin)))
             {
                 d.Material(skin, false, false);
@@ -184,17 +304,41 @@ namespace LilithMusic
                 var fresh = new Bar(true);
                 if (fresh.Selected != skin || fresh.Active != skin || fresh.Online != a.Online)
                     throw new Exception("Save");
-                checks.AppendLine(skin + " saved, restored, clickable");
+                var current = CheckPanels(a, f, settings, skin.ToString(), false);
+                if (row != null && current != row) throw new Exception("Theme rebuilt the active row");
+                row = current;
+                checks.AppendLine(skin + " saved, restored, clickable, themed lyrics and settings");
             }
 
             a.SelectSkin(Skin.Classic, true);
-            d.Material(Skin.Follow, false, true);
-            Draw(d, 504, 36, "skin-light.png");
-            d.Material(Skin.Classic, false, false);
-            var f = new Fly(a, false);
+            string saved = File.ReadAllText(prefs);
+            a.SelectSkin(Skin.Acrylic, false);
+            if (a.Selected != Skin.Classic || a.Active != Skin.Acrylic || File.ReadAllText(prefs) != saved)
+                throw new Exception("Preview changed saved theme");
+            CheckPanels(a, f, settings, "preview", false);
+            a.SelectSkin(a.Selected, false);
+            if (a.Active != Skin.Classic || CheckPanels(a, f, settings, "restored", false) != row)
+                throw new Exception("Leaving preview did not restore the active row");
+            checks.AppendLine("PASS temporary preview, saved selection, rollback and row identity");
             Draw((FrameworkElement)f.Content, 456, 478, "panel.png");
-            var settings = new Fly(a, true);
             Draw((FrameworkElement)settings.Content, 456, 478, "options.png");
+
+            a.Choose(Anchor.PowerToys);
+            a.Position.Active = Anchor.PowerToys;
+            a.SelectSkin(Skin.Follow, true);
+            var dockOptions = new Fly(a, true);
+            a.Appearance.Light = true;
+            a.SelectSkin(Skin.Follow, false);
+            Draw(d, 504, 36, "skin-light.png");
+            CheckPanels(a, f, dockOptions, "light", true);
+            a.Appearance.Light = false;
+            a.SelectSkin(Skin.Follow, false);
+            CheckPanels(a, f, dockOptions, "dark", false);
+            checks.AppendLine("PASS switch between light and dark Dock without changing skin");
+            a.Choose(Anchor.Island);
+            a.Position.Active = Anchor.Island;
+            a.SelectSkin(Skin.Classic, true);
+            CheckOpenPanel(a, checks);
             d.Track.Playing = false;
             d.Lyric = "";
             Draw(d, 424, 36, "paused.png");
