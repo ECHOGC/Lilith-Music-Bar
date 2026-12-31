@@ -22,7 +22,7 @@ $assemblies = @(
 $components = @('Foundation', 'Media', 'Storage', 'System', 'Graphics',
                 'ApplicationModel', 'Devices', 'UI', 'Networking')
 $sources = @('App', 'Bar', 'Brand', 'Dock', 'Fly', 'Lyrics', 'Player', 'Ribbon',
-             'Surfaces', 'Theme', 'Placement', 'Taskbar', 'ClearControls', 'Backdrop')
+             'Surfaces', 'Theme', 'Placement', 'Taskbar', 'ClearControls', 'Backdrop', 'LyricView')
 $references = @($assemblies | ForEach-Object { Join-Path $runtime "$_.dll" })
 $references += @($components | ForEach-Object { Join-Path $metadata "Windows.$_.winmd" })
 $files = @($sources | ForEach-Object { Join-Path $PSScriptRoot "$_.cs" })

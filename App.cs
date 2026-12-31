@@ -8,8 +8,8 @@ using System.Reflection;
 using System.Windows.Interop;
 using System.Text;
 
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 [assembly: AssemblyProduct("Lilith Music Bar")]
 [assembly: AssemblyTitle("Lilith Music Bar · 网易云歌词条")]
 [assembly: AssemblyDescription("Windows 任务栏、悬浮岛与 PowerToys 顶栏的网易云音乐歌词条")]
@@ -308,6 +308,8 @@ namespace LilithMusic
                         throw new Exception("Unexpected fallback surface");
                 }
                 CheckClearPanel(bar, panel, checks);
+                panel.CheckFinder(delegate { Draw(frame, 456, 478, "finder.png"); });
+                checks.AppendLine("PASS search, wrap, browsing, progress, resume, track change and retained rows");
                 bar.SelectSkin(Skin.Clear, false);
                 panel.ApplyTheme();
                 if (frame.Background != MusicTheme.For(Skin.Clear, false).Surface)
@@ -368,6 +370,9 @@ namespace LilithMusic
             d.ChangeTime = -1;
             Draw(d, 504, 36, "strip.png");
             var checks = new StringBuilder("PASS fresh, opt-in, unknown network setting\r\n");
+            Words.CheckInput();
+            Ribbon.CheckMotion();
+            checks.AppendLine("PASS bounded lyric input and simultaneous translations");
             Placement.Check();
             Taskbar.Check();
             Dock.R shell, slot;

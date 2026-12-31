@@ -115,10 +115,7 @@ namespace LilithMusic
                 Child = main
             };
             Content = frame;
-            var header = new DockPanel
-            {
-                Margin = new Thickness(0, 0, 0, 11)
-            };
+            var header = new DockPanel();
             Cover = new Border
             {
                 CornerRadius = new CornerRadius(11),
@@ -136,7 +133,8 @@ namespace LilithMusic
             more.VerticalAlignment = VerticalAlignment.Center;
             Side(header, x, System.Windows.Controls.Dock.Right);
             Side(header, more, System.Windows.Controls.Dock.Right);
-            var group = new StackPanel
+            AddFinder(header);
+            group = new StackPanel
             {
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 0)
@@ -146,8 +144,12 @@ namespace LilithMusic
             ArtistLabel.Margin = new Thickness(0, 3, 0, 0);
             group.Children.Add(TitleLabel);
             group.Children.Add(ArtistLabel);
-            header.Children.Add(group);
+            var titles = new Grid();
+            titles.Children.Add(group);
+            titles.Children.Add(queryBox);
+            header.Children.Add(titles);
             Side(main, header, System.Windows.Controls.Dock.Top);
+            AddProgress(main);
             var foot = new StackPanel
             {
                 Margin = new Thickness(0, 10, 0, 0)
@@ -158,6 +160,7 @@ namespace LilithMusic
             };
             Clock = Text("", 11.5, Tone.Muted, false);
             Side(info, Clock, System.Windows.Controls.Dock.Right);
+            AddFollow(info);
             Message = Text("", 11.4, Tone.Muted, false);
             info.Children.Add(Message);
             foot.Children.Add(info);
@@ -204,8 +207,7 @@ namespace LilithMusic
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             scroll.PreviewMouseWheel += delegate (object o, MouseWheelEventArgs e)
             {
-                pauseScroll = Player.Now + 4;
-                scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * .68);
+                Browse(-e.Delta * .68);
                 e.Handled = true;
             };
             Panel = new Border
@@ -270,17 +272,12 @@ namespace LilithMusic
                 if (!Busy && IsVisible)
                     Close();
             };
-            KeyDown += delegate (object o, KeyEventArgs e)
-            {
-                if (e.Key == Key.Escape)
-                    Close();
-                else if (e.Key == Key.Space && !clearControls.IsKeyboardFocusWithin)
-                    host.Execute(0);
-            };
+            PreviewKeyDown += LyricKeys;
             IsVisibleChanged += delegate
             {
                 if (!IsVisible)
                 {
+                    StopScroll();
                     glass.Hide();
                     backdrop.Hide();
                 }
@@ -288,6 +285,7 @@ namespace LilithMusic
             Closed += delegate
             {
                 closed = true;
+                StopScroll();
                 backdrop.Dispose();
                 glass.Dispose();
                 ResetPreview();
@@ -542,15 +540,20 @@ namespace LilithMusic
         {
             if (!menu)
                 ResetPreview();
+            if (menu) EndSearch(false);
             Config = menu;
+            UpdateProgress();
+            finder.Visibility = menu || rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (menu) StopScroll();
+            follow.Visibility = Visibility.Collapsed;
             UpdateOnline();
             Options.Visibility = menu ? Visibility.Visible : Visibility.Collapsed;
             Panel.Visibility = menu ? Visibility.Collapsed : Visibility.Visible;
             if (!menu)
             {
-                active = -2;
                 pauseScroll = 0;
                 Tick();
+                FollowCurrent();
             }
         }
 
@@ -577,22 +580,29 @@ namespace LilithMusic
                     return;
                 if (key != host.Track.Key)
                     throw new IOException();
-                var f = Words.ReadFile(picker.FileName);
+                byte[] validated;
+                var f = Words.ReadFile(picker.FileName, out validated);
                 if (f.Cues.Count == 0)
                     throw new InvalidDataException();
                 var path = Words.LocalName(host.Track);
                 if (!string.Equals(picker.FileName, path, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (File.Exists(path))
+                    bool replacing = File.Exists(path);
+                    if (replacing)
                     {
                         if (MessageBox.Show(this, "替换这首歌已导入的本地歌词吗？原文件会保留备份。", "本地歌词", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
                             return;
-                        string draft = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                        File.Copy(picker.FileName, draft, false);
-                        File.Replace(draft, path, path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".bak");
                     }
-                    else
-                        File.Copy(picker.FileName, path, false);
+                    if (key != host.Track.Key) throw new IOException();
+                    string draft = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        using (var writer = new FileStream(draft, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                            writer.Write(validated, 0, validated.Length);
+                        if (replacing) File.Replace(draft, path, path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff") + ".bak");
+                        else File.Move(draft, path);
+                    }
+                    finally { if (File.Exists(draft)) File.Delete(draft); }
                 }
 
                 host.Reload(true);
@@ -600,7 +610,7 @@ namespace LilithMusic
             }
             catch
             {
-                host.Hint("导入失败，请确认文件带有时间戳");
+                host.Hint("请选用本地带时间戳的 LRC，大小不超过 1 MiB");
             }
             finally
             {
@@ -620,6 +630,17 @@ namespace LilithMusic
             }
 
             : theme.Placeholder;
+            if (shownSheet == host.Sheet)
+            {
+                Tick();
+                return;
+            }
+            EndSearch(false);
+            StopScroll();
+            shownSheet = host.Sheet;
+            finder.Visibility = Config || shownSheet.Cues.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            follow.Visibility = Visibility.Collapsed;
+            scroll.ScrollToTop();
             lines.Children.Clear();
             rows.Clear();
             active = -2;
@@ -645,8 +666,15 @@ namespace LilithMusic
             {
                 var line = entry;
                 var panel = new DockPanel();
+                var marker = new Border
+                {
+                    Width = 3, Height = 17, CornerRadius = new CornerRadius(2),
+                    Margin = new Thickness(0, 0, 9, 0), Opacity = 0
+                };
+                marker.SetResourceReference(Border.BackgroundProperty, Tone.Accent);
+                Side(panel, marker, System.Windows.Controls.Dock.Left);
                 var time = Text(Design.Time(line.Time), 10.5, Tone.Muted, false);
-                time.Width = 44;
+                time.Width = 43;
                 Side(panel, time, System.Windows.Controls.Dock.Left);
                 var label = Text(line.Text, 13.7, Tone.Muted, false);
                 label.TextWrapping = TextWrapping.Wrap;
@@ -654,8 +682,9 @@ namespace LilithMusic
                 var block = new Border
                 {
                     Child = panel,
-                    MinHeight = 36,
-                    Padding = new Thickness(9, 7, 7, 7),
+                    MinHeight = 39,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(7, 7, 8, 7),
                     Cursor = Cursors.Hand,
                     CornerRadius = new CornerRadius(8),
                     Background = Brushes.Transparent,
@@ -673,7 +702,8 @@ namespace LilithMusic
                 };
                 block.MouseLeftButtonUp += delegate
                 {
-                    pauseScroll = 0;
+                    EndSearch(false);
+                    FollowCurrent();
                     host.Align(line.Time);
                 };
                 ToolTipService.SetInitialShowDelay(block, 1000);
@@ -699,8 +729,17 @@ namespace LilithMusic
             else
                 row.Background = Brushes.Transparent;
             var label = (TextBlock)row.Tag;
+            var children = ((DockPanel)row.Child).Children;
+            children[0].Opacity = selected ? 1 : 0;
+            ((TextBlock)children[1]).SetResourceReference(TextBlock.ForegroundProperty, selected ? Tone.Accent : Tone.Muted);
             label.SetResourceReference(TextBlock.ForegroundProperty, selected ? Tone.Highlight : Tone.Muted);
             label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            if (selected && IsVisible && Motion)
+            {
+                var slide = new TranslateTransform();
+                label.RenderTransform = slide;
+                slide.BeginAnimation(TranslateTransform.YProperty, SlideIn());
+            }
         }
 
         public void Tick()
@@ -709,27 +748,20 @@ namespace LilithMusic
             if (((TextBlock)Toggle.Child).Text != caption)
                 ((TextBlock)Toggle.Child).Text = caption;
             Clock.Text = Design.Time(host.Clock.Seconds) + (host.Length > 0 ? "  /  " + Design.Time(host.Length) : "");
+            UpdateProgress();
             Message.Text = host.HasNotice ? host.Notice : host.Sheet.Source + (host.Sheet.Cues.Count > 0 ? (host.Track.HasTime ? "  ·  播放器同步" : "  ·  点选当前句校准计时") : "");
             if (Config)
                 return;
             int n = host.Sheet.Index(host.Clock.Seconds);
-            if (active == n && (pauseScroll == 0 || Player.Now < pauseScroll))
-                return;
-            StyleRow(At(active), false);
-            active = n;
-            StyleRow(At(n), true);
-            if (Player.Now >= pauseScroll)
+            bool changed = active != n;
+            if (changed)
             {
-                pauseScroll = 0;
-                Dispatcher.BeginInvoke(new Action(delegate
-                {
-                    var block = At(active);
-                    if (block == null || !IsVisible || Config)
-                        return;
-                    var p = block.TranslatePoint(new Point(), lines);
-                    scroll.ScrollToVerticalOffset(Math.Max(0, p.Y - (scroll.ViewportHeight - block.ActualHeight) * .46));
-                }));
+                StyleRow(At(active), false);
+                active = n;
+                StyleRow(At(n), true);
             }
+            if (Searching || Player.Now < pauseScroll) return;
+            if (changed || pauseScroll > 0) FollowCurrent();
         }
     }
 }
