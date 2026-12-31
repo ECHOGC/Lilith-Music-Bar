@@ -29,6 +29,11 @@ namespace LilithMusic
             }
         }
 
+        public double Elapsed
+        {
+            get { return Track.HasTime ? Math.Min(Track.Duration, Clock.Playback) : Clock.Seconds; }
+        }
+
         public string Notice = "";
         public bool HasNotice
         {
@@ -42,6 +47,9 @@ namespace LilithMusic
         public const int DefaultTransparency = 23, DefaultBlur = 0;
         public int ClearTransparency { get; private set; }
         public int ClearBlur { get; private set; }
+        public int LyricScale { get; private set; }
+        public bool FirstLineOnly { get; private set; }
+        public bool StillLyrics { get; private set; }
         double clearSaveAt;
 
         CancellationTokenSource lookup;
@@ -104,6 +112,7 @@ namespace LilithMusic
             testing = test;
             ClearTransparency = DefaultTransparency;
             ClearBlur = DefaultBlur;
+            LyricScale = 100;
             Title = "Lilith Music Bar";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -120,24 +129,38 @@ namespace LilithMusic
             Content = Strip;
             try
             {
-                if (File.Exists(prefs))
+                int consent = 0;
+                if (File.Exists(prefs) && Words.LocalDirectory(Program.Root) &&
+                    (File.GetAttributes(prefs) & FileAttributes.ReparsePoint) == 0 && new FileInfo(prefs).Length <= 8192)
                     foreach (string line in File.ReadAllLines(prefs))
                     {
                         if (line.StartsWith("network=", StringComparison.Ordinal))
-                            Online = (line == "network=on");
+                            consent = consent == 0 && line == "network=on" ? 1 : -1;
                         if (line.StartsWith("background="))
                             Selected = Active = Skins.Parse(line.Substring(11));
                         if (line.StartsWith("clearTransparency=", StringComparison.Ordinal))
                             ClearTransparency = ReadPercent(line, DefaultTransparency);
                         if (line.StartsWith("clearBlur=", StringComparison.Ordinal))
                             ClearBlur = ReadPercent(line, DefaultBlur);
+                        if (line.StartsWith("lyricScale=", StringComparison.Ordinal))
+                        {
+                            int value;
+                            if (int.TryParse(line.Substring(11), NumberStyles.Integer, CultureInfo.InvariantCulture, out value)
+                                && value >= 90 && value <= 150 && value % 10 == 0) LyricScale = value;
+                        }
+                        if (line.StartsWith("firstLineOnly=", StringComparison.Ordinal))
+                            FirstLineOnly = line == "firstLineOnly=on";
+                        if (line.StartsWith("stillLyrics=", StringComparison.Ordinal))
+                            StillLyrics = line == "stillLyrics=on";
                         Position.Read(line);
                     }
+                Online = consent == 1;
             }
             catch
             {
             }
 
+            Strip.ReduceMotion = StillLyrics;
             UpdateMaterial();
             Strip.Clicked = delegate (int b)
             {
@@ -217,6 +240,18 @@ namespace LilithMusic
             if (testing) Save();
         }
 
+        public void SetReading(int scale, bool first, bool still)
+        {
+            LyricScale = Math.Max(90, Math.Min(150, scale));
+            FirstLineOnly = first;
+            StillLyrics = still;
+            Strip.ReduceMotion = still;
+            Strip.InvalidateVisual();
+            nextLabel = 0;
+            clearSaveAt = Player.Now + .3;
+            if (testing) Save();
+        }
+
         void FlushClearPanel()
         {
             if (clearSaveAt > 0) Save();
@@ -227,9 +262,31 @@ namespace LilithMusic
             clearSaveAt = 0;
             try
             {
-                File.WriteAllText(prefs, "network=" + (Online ? "on" : "off") + "\r\nbackground=" + Selected
+                string content = "network=" + (Online ? "on" : "off") + "\r\nbackground=" + Selected
                     + "\r\nclearTransparency=" + ClearTransparency.ToString(CultureInfo.InvariantCulture)
-                    + "\r\nclearBlur=" + ClearBlur.ToString(CultureInfo.InvariantCulture) + "\r\n" + Position.Settings());
+                    + "\r\nclearBlur=" + ClearBlur.ToString(CultureInfo.InvariantCulture)
+                    + "\r\nlyricScale=" + LyricScale.ToString(CultureInfo.InvariantCulture)
+                    + "\r\nfirstLineOnly=" + (FirstLineOnly ? "on" : "off")
+                    + "\r\nstillLyrics=" + (StillLyrics ? "on" : "off") + "\r\n" + Position.Settings();
+                if (!Words.LocalDirectory(Program.Root)) throw new IOException();
+                string temp = prefs + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                var draft = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                try
+                {
+                    using (draft)
+                    {
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(content);
+                        draft.Write(bytes, 0, bytes.Length);
+                        draft.Flush(true);
+                    }
+                    if (!File.Exists(prefs)) File.Move(temp, prefs);
+                    else
+                    {
+                        if ((File.GetAttributes(prefs) & FileAttributes.ReparsePoint) != 0) throw new IOException();
+                        File.Replace(temp, prefs, null);
+                    }
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
             }
             catch
             {
@@ -356,6 +413,29 @@ namespace LilithMusic
             Hint("歌词已对齐到 " + Design.Time(seconds));
             if (fly != null)
                 fly.Tick();
+        }
+
+        public void ResetTiming()
+        {
+            if (!Track.HasTime) { Align(0); return; }
+            Clock.Offset = 0;
+            nextLabel = 0;
+            Hint("已恢复播放器同步");
+            if (fly != null) fly.Tick();
+        }
+
+        public async void Seek(Snapshot track, double seconds)
+        {
+            if (sending || testing || quitting || !track.CanCommit(Track, seconds)) return;
+            sending = true;
+            try
+            {
+                var ok = await Task.Run(async delegate { return await player.Seek(track, seconds); });
+                if (!quitting && Track.Key == track.Key)
+                    Hint(ok ? "已请求跳转到 " + Design.Time(seconds) : "播放器未接受跳转");
+            }
+            catch { if (!quitting) Hint("播放器未响应，请重试"); }
+            finally { sending = false; nextPoll = 0; }
         }
 
         public async void Execute(int action)
@@ -553,12 +633,14 @@ namespace LilithMusic
             }
 
             Strip.Length = Length;
-            Strip.Second = sec;
+            Strip.Second = Elapsed;
             if (now >= nextLabel)
             {
                 nextLabel = now + .12;
                 int n = Sheet.Index(sec);
                 string lyric = (n >= 0 && (Track.Playing || sec > .3 || intro > 0)) ? Sheet.Cues[n].Text : "";
+                int split = lyric.IndexOf('\n');
+                if (FirstLineOnly && split >= 0) lyric = lyric.Substring(0, split);
                 if (Track.Playing)
                     intro = 1;
                 string msg = HasNotice ? Notice : "";

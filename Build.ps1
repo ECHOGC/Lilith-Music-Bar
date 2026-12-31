@@ -17,12 +17,13 @@ $assemblies = @(
     'System.Web.Extensions', 'System.Net.Http', 'System.Xml', 'System.Drawing',
     'System.Runtime.WindowsRuntime', 'System.Runtime.InteropServices.WindowsRuntime',
     'WPF\WindowsBase', 'WPF\PresentationCore', 'WPF\PresentationFramework',
-    'WPF\UIAutomationClient', 'WPF\UIAutomationTypes'
+    'WPF\UIAutomationClient', 'WPF\UIAutomationTypes', 'WPF\UIAutomationProvider'
 )
 $components = @('Foundation', 'Media', 'Storage', 'System', 'Graphics',
                 'ApplicationModel', 'Devices', 'UI', 'Networking')
 $sources = @('App', 'Bar', 'Brand', 'Dock', 'Fly', 'Lyrics', 'Player', 'Ribbon',
-             'Surfaces', 'Theme', 'Placement', 'Taskbar', 'ClearControls', 'Backdrop', 'LyricView')
+             'Surfaces', 'Theme', 'Placement', 'Taskbar', 'ClearControls', 'Backdrop', 'LyricView',
+             'LyricWindow', 'ActionSurface', 'Seek')
 $references = @($assemblies | ForEach-Object { Join-Path $runtime "$_.dll" })
 $references += @($components | ForEach-Object { Join-Path $metadata "Windows.$_.winmd" })
 $files = @($sources | ForEach-Object { Join-Path $PSScriptRoot "$_.cs" })

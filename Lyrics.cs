@@ -144,7 +144,7 @@ namespace LilithMusic
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
-        static bool LocalDirectory(string dir)
+        internal static bool LocalDirectory(string dir)
         {
             if (!LocalPath(dir)) return false;
             var type = new DriveInfo(Path.GetPathRoot(dir)).DriveType;
@@ -274,8 +274,9 @@ namespace LilithMusic
         static bool QueryText(string value)
         {
             return value != null && value.Length <= 512 && !value.Any(Char.IsControl)
-                && !value.Contains("\\") && !value.Contains("://")
-                && !Regex.IsMatch(value, @"(?:^|\s)(?:[A-Za-z]:/|/[^/]+/|file:)", RegexOptions.IgnoreCase);
+                && !value.Contains("\\") && !value.Contains("//")
+                && !Regex.IsMatch(value, @"(?:[A-Za-z]:/|(?:^|\s)(?:/[^/]+/|file:|data:|www\.)|[^\s@]+@[^\s@]+\.\w+|[?&][\w.-]+=|\.(?:mp3|m4a|flac|wav|ncm|aac|ogg|wma|opus)\s*$)",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
         static Map Json(string path, CancellationToken token)
@@ -459,7 +460,9 @@ namespace LilithMusic
             }
             if (!LrcName("曲目.LRC") || LrcName("CON.lrc") || LrcName("track.txt") || LrcName("sub/track.lrc")
                 || LocalPath(@"\\server\files\track.lrc") || LocalPath("track.lrc") || LocalPath(@"C:\file:track.lrc")
-                || !QueryText("A/B") || QueryText(@"C:\Music\track.mp3") || QueryText("https://example.invalid/track"))
+                || !QueryText("A/B") || QueryText(@"C:\Music\track.mp3") || QueryText("https://example.invalid/track")
+                || QueryText("name@example.invalid") || QueryText("record.NCM") || QueryText("name?key=value")
+                || QueryText("file:track") || QueryText("//server/folder") || QueryText("data:text/plain,abc"))
                 throw new InvalidDataException("LRC paths or query privacy");
         }
 #endif

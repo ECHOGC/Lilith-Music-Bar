@@ -8,8 +8,8 @@ using System.Reflection;
 using System.Windows.Interop;
 using System.Text;
 
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 [assembly: AssemblyProduct("Lilith Music Bar")]
 [assembly: AssemblyTitle("Lilith Music Bar · 网易云歌词条")]
 [assembly: AssemblyDescription("Windows 任务栏、悬浮岛与 PowerToys 顶栏的网易云音乐歌词条")]
@@ -310,6 +310,10 @@ namespace LilithMusic
                 CheckClearPanel(bar, panel, checks);
                 panel.CheckFinder(delegate { Draw(frame, 456, 478, "finder.png"); });
                 checks.AppendLine("PASS search, wrap, browsing, progress, resume, track change and retained rows");
+                panel.CheckLongSheet(delegate { Draw(frame, 456, 478, "reading.png"); });
+                checks.AppendLine("PASS 2000 mixed lyrics, bounded rows, arbitrary seeks, reading modes, search hidden translations");
+                panel.CheckSeek(delegate { Draw(frame, 456, 478, "seeking.png"); });
+                checks.AppendLine("PASS keyboard, automation, seek range, track changes, playback vs calibration, read-only fallback");
                 bar.SelectSkin(Skin.Clear, false);
                 panel.ApplyTheme();
                 if (frame.Background != MusicTheme.For(Skin.Clear, false).Surface)
@@ -343,6 +347,12 @@ namespace LilithMusic
             File.WriteAllText(prefs, "network=unknown\r\n");
             if (new Bar(true).Online)
                 throw new Exception("Unknown settings must fail closed");
+            File.WriteAllText(prefs, "network=off\r\nnetwork=on\r\nlyricScale=900\r\n");
+            var ambiguous = new Bar(true);
+            if (ambiguous.Online || ambiguous.LyricScale != 100) throw new Exception("Ambiguous consent");
+            ambiguous.Close();
+            File.WriteAllText(prefs, "network=on\r\n" + new string('x', 8192));
+            if (new Bar(true).Online) throw new Exception("Oversized settings must fail closed");
             File.WriteAllText(prefs, "clearTransparency=-12\r\nclearBlur=130\r\n");
             var invalid = new Bar(true);
             if (invalid.ClearTransparency != 0 || invalid.ClearBlur != 100)
@@ -371,6 +381,8 @@ namespace LilithMusic
             Draw(d, 504, 36, "strip.png");
             var checks = new StringBuilder("PASS fresh, opt-in, unknown network setting\r\n");
             Words.CheckInput();
+            Player.CheckCover();
+            checks.AppendLine("PASS bounded artwork, local-only metadata, unambiguous consent");
             Ribbon.CheckMotion();
             checks.AppendLine("PASS bounded lyric input and simultaneous translations");
             Placement.Check();

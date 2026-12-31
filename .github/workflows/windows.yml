@@ -31,6 +31,16 @@ jobs:
           $exe = Get-Item ./bin/Release/LilithMusicBar.exe
           if ($exe.VersionInfo.ProductName -ne 'Lilith Music Bar') { throw 'Unexpected product' }
           Get-FileHash $exe.FullName -Algorithm SHA256
+      - name: Run isolated WPF checks
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path ./bin/Checks/LilithMusicBar.Checks.exe).Path
+          $result = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru -Wait
+          if ($result.ExitCode -ne 0) {
+            Get-Content ./bin/Checks/TestData/last-error.txt -ErrorAction SilentlyContinue
+            throw 'Windows checks failed'
+          }
+          Get-Content ./bin/Checks/TestData/result.txt | Where-Object { $_ -match '^(PASS|SKIP) ' }
       - name: Check repository hygiene
         shell: pwsh
         run: |

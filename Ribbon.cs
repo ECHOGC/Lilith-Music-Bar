@@ -94,9 +94,10 @@ namespace LilithMusic
             InvalidateVisual();
         }
 
-        static bool MotionAllowed
+        public bool ReduceMotion;
+        bool MotionAllowed
         {
-            get { return SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast; }
+            get { return !ReduceMotion && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast; }
         }
 
         public bool NeedMotion
@@ -393,10 +394,15 @@ namespace LilithMusic
             if (Ease(-1) != 0 || Ease(.5) != .5 || Ease(2) != 1 || Scroll(31, .8) != 0 ||
                 Scroll(31, 1.5) <= 0 || Scroll(31, 3) != 31)
                 throw new InvalidOperationException("Motion bounds");
-            var paused = new Ribbon { Hotspot = 2, lastMotion = MotionAllowed, lastSecond = 0, lastLength = 0 };
+            var paused = new Ribbon { Hotspot = 2, lastSecond = 0, lastLength = 0 };
+            paused.lastMotion = paused.MotionAllowed;
             paused.Track.Playing = false;
             if (paused.NeedMotion || paused.HoverLevel(2, 0, false) != 1 || paused.HoverLevel(1, 0, false) != 0)
                 throw new InvalidOperationException("Idle or reduced motion");
+            paused.ReduceMotion = true;
+            paused.lastMotion = false;
+            paused.Track.Playing = true;
+            if (paused.NeedMotion) throw new InvalidOperationException("Per-frame updates in reduced motion");
         }
 #endif
 
