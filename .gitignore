@@ -21,6 +21,9 @@
 !/Dock.cs
 !/Fly.cs
 !/LyricView.cs
+!/LyricWindow.cs
+!/ActionSurface.cs
+!/Seek.cs
 !/Lyrics.cs
 !/Player.cs
 !/Ribbon.cs

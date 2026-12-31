@@ -25,7 +25,7 @@ namespace LilithMusic
         double scrollStart, scrollFrom, scrollTo;
         bool scrolling;
         bool Searching { get { return queryBox.Visibility == Visibility.Visible; } }
-        static bool Motion { get { return SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast; } }
+        bool Motion { get { return !host.StillLyrics && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast; } }
 
         static DoubleAnimation SlideIn()
         {
@@ -46,14 +46,19 @@ namespace LilithMusic
             rail.CornerRadius = new CornerRadius(1.5);
             rail.IsHitTestVisible = false;
             rail.SetResourceReference(Border.BackgroundProperty, Tone.Button);
-            Side(main, rail, System.Windows.Controls.Dock.Top);
+            var track = new Grid { Height = 16 };
+            track.Children.Add(rail);
+            AddSeek(track);
+            Side(main, track, System.Windows.Controls.Dock.Top);
         }
 
         void UpdateProgress()
         {
-            rail.Visibility = Config || host.Length <= 0 ? Visibility.Hidden : Visibility.Visible;
+            SyncSeek();
+            rail.Visibility = Config || host.Length <= 0 || seek.Visibility == Visibility.Visible
+                ? Visibility.Hidden : Visibility.Visible;
             if (rail.Visibility == Visibility.Visible)
-                progress.ScaleX = Math.Max(0, Math.Min(1, host.Clock.Seconds / host.Length));
+                progress.ScaleX = Math.Max(0, Math.Min(1, host.Elapsed / host.Length));
         }
 
         void AddFollow(DockPanel info)
@@ -101,9 +106,12 @@ namespace LilithMusic
         void BeginSearch()
         {
             if (Config || rows.Count == 0) return;
+            if (Searching) { query.Focus(); query.SelectAll(); return; }
             StopScroll();
             group.Visibility = Visibility.Collapsed;
             queryBox.Visibility = Visibility.Visible;
+            ShowReading(false);
+            if (host.FirstLineOnly) Reflow();
             ((TextBlock)finder.Child).Text = "完成";
             follow.Visibility = Visibility.Visible;
             query.Focus();
@@ -120,6 +128,8 @@ namespace LilithMusic
                 match = -1;
                 queryBox.Visibility = Visibility.Collapsed;
                 group.Visibility = Visibility.Visible;
+                ShowReading(false);
+                if (host.FirstLineOnly && shownSheet == host.Sheet) Reflow();
                 ((TextBlock)finder.Child).Text = "查找";
                 query.Clear();
                 if (IsVisible) Focus();
@@ -129,7 +139,8 @@ namespace LilithMusic
 
         void Unmark()
         {
-            if (match >= 0) At(matches[match]).ClearValue(Border.BorderBrushProperty);
+            var row = match < 0 ? null : At(matches[match]);
+            if (row != null) row.ClearValue(Border.BorderBrushProperty);
         }
 
         void FindMatches()
@@ -141,7 +152,7 @@ namespace LilithMusic
             string term = query.Text.Trim();
             if (term.Length == 0) { result.Text = "输入歌词"; return; }
             for (int i = 0; i < rows.Count; ++i)
-                if (((TextBlock)rows[i].Tag).Text.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
+                if (shownSheet.Cues[i].Text.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
                     matches.Add(i);
             if (matches.Count == 0) { result.Text = "无匹配"; return; }
             MoveMatch(1);
@@ -153,25 +164,66 @@ namespace LilithMusic
             Unmark();
             match = (match + step + matches.Count) % matches.Count;
             result.Text = (match + 1) + "/" + matches.Count;
+            CenterRow(matches[match]);
             var row = At(matches[match]);
-            row.SetResourceReference(Border.BorderBrushProperty, Tone.Accent);
-            CenterRow(row);
+            if (row != null) row.SetResourceReference(Border.BorderBrushProperty, Tone.Accent);
         }
 
         void LyricKeys(object sender, KeyEventArgs e)
         {
+            if (seekTrack != null && (e.Key == Key.Escape || e.Key == Key.Enter))
+            {
+                bool submit = e.Key == Key.Enter && !dragSeek;
+                if (submit) FinishSeek();
+                else CancelSeek();
+                e.Handled = true;
+                return;
+            }
+            if (seek.IsKeyboardFocusWithin && e.Key != Key.Escape &&
+                !(e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)) return;
             if (e.Key == Key.Escape)
             {
-                if (Searching || (!Config && pauseScroll > 0)) EndSearch(true);
+                if (Searching || (!Config && (lines.IsKeyboardFocusWithin || pauseScroll > 0)))
+                {
+                    if (lines.IsKeyboardFocusWithin) Focus();
+                    EndSearch(true);
+                }
+                else if (reading.Visibility == Visibility.Visible) ShowReading(false);
                 else Close();
             }
             else if (!Config && e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) BeginSearch();
             else if (Searching)
             {
-                if (e.Key != Key.Enter) return;
+                if (!query.IsKeyboardFocusWithin || e.Key != Key.Enter) return;
                 MoveMatch((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1);
             }
             else if (clearControls.IsKeyboardFocusWithin) return;
+            else if (e.OriginalSource is ActionSurface && (e.Key == Key.Enter || e.Key == Key.Space)) return;
+            else if (lines.IsKeyboardFocusWithin && (e.Key == Key.Up || e.Key == Key.Down))
+            {
+                int i = rows.IndexOf(Keyboard.FocusedElement as Border);
+                if (i < 0) return;
+                int next = Math.Max(0, Math.Min(rows.Count - 1, i + (e.Key == Key.Down ? 1 : -1)));
+                StopScroll();
+                pauseScroll = Player.Now + 8;
+                follow.Visibility = Visibility.Visible;
+                Realize(next, true);
+                At(next).Focus();
+                At(next).BringIntoView();
+            }
+            else if (!Config && rows.Count > 0 && Keyboard.Modifiers == ModifierKeys.Control &&
+                (e.Key == Key.OemPlus || e.Key == Key.Add || e.Key == Key.OemMinus || e.Key == Key.Subtract || e.Key == Key.D0))
+            {
+                int value = e.Key == Key.D0 ? 100 : host.LyricScale + (e.Key == Key.OemPlus || e.Key == Key.Add ? 10 : -10);
+                ChangeReading(value, host.FirstLineOnly, host.StillLyrics);
+                ShowReading(true);
+            }
+            else if (!Config && (e.Key == Key.Home || e.Key == Key.End) && rows.Count > 0)
+            {
+                pauseScroll = Player.Now + 8;
+                follow.Visibility = Visibility.Visible;
+                CenterRow(e.Key == Key.Home ? 0 : rows.Count - 1);
+            }
             else if (e.Key == Key.Space) { if (!e.IsRepeat) host.Execute(0); }
             else if (!Config && (e.Key == Key.PageDown || e.Key == Key.PageUp))
                 Browse(scroll.ViewportHeight * (e.Key == Key.PageDown ? .8 : -.8));
@@ -192,7 +244,7 @@ namespace LilithMusic
         {
             pauseScroll = 0;
             follow.Visibility = Visibility.Collapsed;
-            CenterRow(At(active));
+            CenterRow(active);
         }
 
         // One short, cancelable ease per change. Never keep a rendering handler
@@ -204,19 +256,23 @@ namespace LilithMusic
             scrolling = false;
         }
 
-        void CenterRow(Border row)
+        void CenterRow(int index)
         {
             StopScroll();
-            if (!IsVisible || Config) return;
+            if (Config || rows.Count == 0) return;
+            if (!IsVisible) { Realize(index, false); return; }
             int ticket = scrollTicket;
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
             {
                 if (ticket != scrollTicket || closed || !IsVisible || Config) return;
-                double y = row == null ? 0 : row.TranslatePoint(new Point(), lines).Y
-                    - (scroll.ViewportHeight - row.ActualHeight) * .46;
-                scrollFrom = scroll.VerticalOffset;
-                scrollTo = Math.Max(0, Math.Min(y, scroll.ScrollableHeight));
-                if (!Motion || Math.Abs(scrollTo - scrollFrom) < 2 || Math.Abs(scrollTo - scrollFrom) > scroll.ViewportHeight * 2)
+                int anchor = RowIndex(scroll.VerticalOffset);
+                double intra = scroll.VerticalOffset - tops[anchor];
+                Realize(index, false);
+                double y = index < 0 ? 0 : tops[index] - Math.Max(0, scroll.ViewportHeight - heights[index]) * .46;
+                scrollFrom = tops[anchor] + intra;
+                scrollTo = Math.Max(0, Math.Min(y, tops[rows.Count] - scroll.ViewportHeight));
+                if (!Motion || anchor < first || anchor >= last || Math.Abs(scrollTo - scrollFrom) < 2 ||
+                    Math.Abs(scrollTo - scrollFrom) > scroll.ViewportHeight * 1.35)
                 {
                     scroll.ScrollToVerticalOffset(scrollTo);
                     return;
